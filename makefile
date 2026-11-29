@@ -25,7 +25,7 @@ deploy-local-core: pull
 	set +a ;\
 	docker stack deploy --compose-file ./swarm/local_core.yml core ;\
 	}
-deploy-core: pull
+deploy-core: pull setup-traefik
 	{ \
 	echo "Deploying the core stack..." ;\
 	set -a ;\
@@ -43,6 +43,13 @@ logs-traefik:
 logs-traefik-follow:
 	@echo "Following Traefik logs (Ctrl+C to stop)..."
 	docker service logs -f --since $(SINCE) core_traefik
+
+setup-traefik:
+	{ \
+	echo "Setting up traefik dynamic config on host..." ;\
+	mkdir -p /mnt/data/config/traefik ;\
+	cmp -s ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml 2>/dev/null || cp ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml ;\
+	}
 
 setup-crowdsec:
 	{ \
