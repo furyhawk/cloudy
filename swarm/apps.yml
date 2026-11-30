@@ -212,6 +212,24 @@ services:
         - traefik.http.routers.streamlit-fin.service=streamlit_fin_app
         - traefik.http.services.streamlit_fin_app.loadbalancer.server.port=${STREAMLIT_FIN_SERVER_PORT}
 
+  stockbot-on-groq:
+    environment:
+      <<: *app-environment
+    image: furyhawk/stockbot-on-groq:latest
+    restart: unless-stopped
+    networks:
+      - traefik-public
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.constraint-label=traefik-public
+        - traefik.http.routers.stockbot-on-groq.entrypoints=https
+        - traefik.http.routers.stockbot-on-groq.rule=Host(`stock.${DOMAIN}`)
+        - traefik.http.routers.stockbot-on-groq.tls.certresolver=le
+        - traefik.http.routers.stockbot-on-groq.service=stockbot_on_groq_app
+        - traefik.http.services.stockbot_on_groq_app.loadbalancer.server.port=3000
+
   site_server:
     image: nginx:alpine
     restart: unless-stopped
