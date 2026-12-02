@@ -103,6 +103,7 @@ services:
     environment:
       SSHHOST: ${DOMAIN}
       SSHPORT: ${SSHPORT}
+      ALLOWEDORIGINS: https://terminal.${DOMAIN}
       NODE_ENV: 'development'
     networks:
       - traefik-public
