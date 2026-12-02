@@ -101,8 +101,10 @@ services:
     command:
       - --base=/
     environment:
-      SSHHOST: ${DOMAIN}
-      SSHPORT: ${SSHPORT}
+      # SSHHOST: ${DOMAIN}
+      # SSHPORT: ${SSHPORT}
+      SSHHOST: 192.168.50.158
+      SSHPORT: 22
       ALLOWEDORIGINS: https://terminal.${DOMAIN}
       NODE_ENV: 'development'
     networks:
