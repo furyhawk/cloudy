@@ -1,0 +1,24 @@
+networks:
+  traefik-public:
+    external: true
+
+services:
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:17
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - traefik-public
+    deploy:
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.constraint-label=traefik-public
+        - traefik.http.routers.forgejo.entrypoints=https
+        - traefik.http.routers.forgejo.rule=Host(`forge.${DOMAIN}`)
+        - traefik.http.routers.forgejo.tls.certresolver=le
+        - traefik.http.routers.forgejo.service=forgejo_service
+        - traefik.http.services.forgejo_service.loadbalancer.server.port=3000
