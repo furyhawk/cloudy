@@ -8,8 +8,8 @@ services:
     environment:
       - USER_UID=1000
       - USER_GID=1000
-    volumes:
-      - /etc/localtime:/etc/localtime:ro
+    # volumes:
+    #   - /etc/localtime:/etc/localtime:ro
     networks:
       - traefik-public
     deploy:
