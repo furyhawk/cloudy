@@ -359,7 +359,14 @@ deploy-cinder: pull
 	set +a ;\
 	docker stack deploy --compose-file ./swarm/cinder.yml cinder ;\
 	}
-
+deploy-forgejo: pull
+	{ \
+	echo "Deploying the forgejo stack..." ;\
+	set -a ;\
+	. ./swarm/.env ;\
+	set +a ;\
+	docker stack deploy --compose-file ./swarm/forgejo.yml forgejo ;\
+	}
 k8s-provision:
 	@echo "Provisioning Kubernetes VMs on Proxmox..."
 	bash ./scripts/create-k8s-proxmox.sh
