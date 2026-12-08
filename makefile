@@ -284,7 +284,14 @@ deploy-esphome: pull
 	set +a ;\
 	docker stack deploy --compose-file ./swarm/esphome.yml esphome ;\
 	}
-deploy-homeassistant: pull
+setup-homeassistant:
+	{ \
+	echo "Setting up homeassistant config on host..." ;\
+	mkdir -p /mnt/data/config/homeassistant ;\
+	cmp -s ./swarm/homeassistant/configuration.yaml /mnt/data/config/homeassistant/configuration.yaml 2>/dev/null || cp ./swarm/homeassistant/configuration.yaml /mnt/data/config/homeassistant/configuration.yaml ;\
+	}
+
+deploy-homeassistant: pull setup-homeassistant
 	{ \
 	echo "Deploying the homeassistant stack..." ;\
 	set -a ;\
