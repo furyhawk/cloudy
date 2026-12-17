@@ -43,7 +43,7 @@ http:
         - https
       rule: Host(`coco.furyhawk.lol`)
       middlewares:
-        - admin-auth@swarm
+        - authentik-fwd
       tls:
         certResolver: le
       service: coco_desktop@file
@@ -53,7 +53,7 @@ http:
         - https
       rule: Host(`pihole.furyhawk.lol`)
       middlewares:
-        - admin-auth@swarm
+        - authentik-fwd
       tls:
         certResolver: le
       service: pi_hole@file
@@ -79,7 +79,7 @@ http:
         - https
       rule: Host(`email.furyhawk.lol`)
       middlewares:
-        - admin-auth@swarm
+        - authentik-fwd
       tls:
         certResolver: le
       service: mail_machine@file
@@ -89,7 +89,7 @@ http:
         - https
       rule: Host(`proxmox00.furyhawk.lol`)
       middlewares:
-        - admin-auth@swarm
+        - authentik-fwd
       tls:
         certResolver: le
       service: proxmox00@file
@@ -99,7 +99,7 @@ http:
         - https
       rule: Host(`proxmox01.furyhawk.lol`)
       middlewares:
-        - admin-auth@swarm
+        - authentik-fwd
       tls:
         certResolver: le
       service: proxmox01@file
