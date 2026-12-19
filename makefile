@@ -366,7 +366,13 @@ deploy-cinder: pull
 	set +a ;\
 	docker stack deploy --compose-file ./swarm/cinder.yml cinder ;\
 	}
-deploy-forgejo: pull
+setup-forgejo:
+	{ \
+	echo "Setting up forgejo data volume on host..." ;\
+	mkdir -p /mnt/data/forgejo/data ;\
+	}
+
+deploy-forgejo: pull setup-forgejo
 	{ \
 	echo "Deploying the forgejo stack..." ;\
 	set -a ;\

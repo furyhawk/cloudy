@@ -1,8 +1,6 @@
 networks:
   traefik-public:
     external: true
-volumes:
-  forgejo_data: {}
 
 services:
   forgejo:
@@ -11,7 +9,7 @@ services:
       - USER_UID=1000
       - USER_GID=1000
     volumes:
-      - forgejo_data:/data
+      - /mnt/data/forgejo/data:/data
     # - /etc/localtime:/etc/localtime:ro
     networks:
       - traefik-public
