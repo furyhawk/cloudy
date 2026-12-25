@@ -17,6 +17,8 @@ services:
       DO_NOT_TRACK: "1"
       FERRETDB_TELEMETRY: disable
       FERRETDB_RELEASE: ${FERRETDB_RELEASE:-latest/download}
+      # WeKan's legacy account unique indexes lost their sparse flag; restore it before FerretDB rebuilds them.
+      FERRETDB_SQLITE_LEGACY_SPARSE_UNIQUE: '{"wekan.users":["username","emails.address","sqrl.idk","services.resume.loginTokens.hashedToken","services.resume.loginTokens.token","services.email.verificationTokens.token","services.password.reset.token","services.password.enroll.token","services.passwordless.tokens.token","services.passwordless.token","services.facebook.id","services.github.id","services.google.id","services.meetup.id","services.meteor-developer.id","services.twitter.id","services.weibo.id","services.oidc.id","services.sandstorm.id"]}'
     command:
       - sh
       - -c
