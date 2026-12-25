@@ -1,0 +1,33 @@
+---
+# Dev environment inventory for the Proxmox LXC migration.
+# Keep hostnames equal to the LXC hostnames so Swarm node labels match.
+# The Pi-hole entry points at the existing LAN resolver; change it to the new
+# pihole LXC IP (192.168.50.240) if you provision a dedicated one.
+all:
+  vars:
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+    traefik_network: traefik-public
+    traefik_dynamic_config: true
+  children:
+    dns:
+      hosts:
+        pihole:
+          ansible_host: 192.168.50.155
+          pihole_zone: dev.furyhawk.lol
+          pihole_edge_ip: 192.168.50.241
+          # Pi-hole v6: use /etc/pihole/dnsmasq.d/99-cloudy.conf and enable
+          # misc.etc_dnsmasq_d = true in /etc/pihole/pihole.toml
+          pihole_dnsmasq_conf_path: /etc/dnsmasq.d/99-cloudy.conf
+    swarm_managers:
+      hosts:
+        cloudy-dev-01:
+          ansible_host: 192.168.50.241
+          edge: true
+          swarm_advertise_addr: 192.168.50.241
+          swarm_node_labels:
+            traefik-public.traefik-public-certificates: "true"
+            edge: "true"
+            role: manager
+    swarm_workers:
+      hosts: {}

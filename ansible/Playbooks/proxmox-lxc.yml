@@ -1,0 +1,253 @@
+---
+# Bootstrap Docker Swarm nodes running in Proxmox LXCs.
+# Usage: ansible-playbook -i ansible/inventory/dev.yml ansible/Playbooks/proxmox-lxc.yml
+- name: Ensure python3 is available in the LXC
+  hosts: swarm_managers:swarm_workers
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Install python3 and python3-apt when missing
+      ansible.builtin.raw: >-
+        command -v python3 >/dev/null 2>&1 && python3 -c 'import apt' >/dev/null 2>&1
+        || (apt-get update && apt-get install -y python3 python3-apt)
+      changed_when: false
+
+- name: Install Docker and prepare the data layout
+  hosts: swarm_managers:swarm_workers
+  become: true
+  vars:
+    docker_apt_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, 'amd64') }}"
+    traefik_dynamic_config_src: "{{ playbook_dir }}/../../swarm/traefik/services.yml"
+    traefik_data_dirs:
+      - /mnt/data/config/traefik
+      - /mnt/data/traefik
+  tasks:
+    - name: Install base packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - jq
+          - rsync
+          - sudo
+          - python3-apt
+        state: present
+        update_cache: true
+
+    - name: Create Docker apt keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Download Docker apt signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Add Docker apt repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/docker.list
+        content: |
+          deb [arch={{ docker_apt_arch }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian {{ ansible_distribution_release }} stable
+        owner: root
+        group: root
+        mode: "0644"
+      register: docker_apt_repo
+
+    - name: Install Docker Engine packages
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Create /etc/docker
+      ansible.builtin.file:
+        path: /etc/docker
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Configure Docker daemon
+      ansible.builtin.template:
+        src: templates/docker-daemon.json.j2
+        dest: /etc/docker/daemon.json
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart docker
+
+    - name: Ensure Docker is enabled and running
+      ansible.builtin.systemd:
+        name: docker.service
+        enabled: true
+        state: started
+
+    - name: Create deploy user
+      ansible.builtin.user:
+        name: deploy
+        groups:
+          - docker
+          - sudo
+        append: true
+        shell: /bin/bash
+        create_home: true
+
+    - name: Create deploy user's SSH directory
+      ansible.builtin.file:
+        path: /home/deploy/.ssh
+        state: directory
+        owner: deploy
+        group: deploy
+        mode: "0700"
+      when: deploy_ssh_pubkey is defined
+
+    - name: Install deploy SSH key
+      ansible.builtin.copy:
+        content: "{{ deploy_ssh_pubkey }}\n"
+        dest: /home/deploy/.ssh/authorized_keys
+        owner: deploy
+        group: deploy
+        mode: "0600"
+      when: deploy_ssh_pubkey is defined
+
+    - name: Ensure data directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: "{{ traefik_data_dirs }}"
+
+    - name: Ensure Traefik ACME storage exists on edge nodes
+      ansible.builtin.copy:
+        content: ""
+        dest: /mnt/data/traefik/acme.json
+        force: false
+        owner: root
+        group: root
+        mode: "0600"
+      when: edge | default(false)
+
+    - name: Install Traefik dynamic config on edge nodes
+      ansible.builtin.copy:
+        src: "{{ traefik_dynamic_config_src }}"
+        dest: /mnt/data/config/traefik/services.yml
+        mode: "0644"
+      when:
+        - edge | default(false)
+        - traefik_dynamic_config | default(true)
+
+  handlers:
+    - name: Restart docker
+      ansible.builtin.systemd:
+        name: docker.service
+        state: restarted
+
+- name: Initialise Swarm on the first manager
+  hosts: "{{ groups['swarm_managers'][0] }}"
+  become: true
+  tasks:
+    - name: Check Swarm state
+      ansible.builtin.command: "docker info --format '{% raw %}{{ .Swarm.LocalNodeState }}{% endraw %}'"
+      register: swarm_state
+      changed_when: false
+      failed_when: false
+
+    - name: Initialise Swarm
+      ansible.builtin.command: docker swarm init --advertise-addr {{ swarm_advertise_addr | default(ansible_host) }}
+      when: swarm_state.stdout | trim != 'active'
+
+    - name: Check traefik-public overlay network
+      ansible.builtin.command: docker network inspect {{ traefik_network | default('traefik-public') }}
+      register: traefik_network_check
+      changed_when: false
+      failed_when: false
+
+    - name: Create traefik-public overlay network
+      ansible.builtin.command: >-
+        docker network create --driver overlay --attachable
+        {{ traefik_network | default('traefik-public') }}
+      when: traefik_network_check.rc != 0
+
+- name: Join additional Swarm managers
+  hosts: swarm_managers
+  become: true
+  tasks:
+    - name: Check Swarm state
+      ansible.builtin.command: "docker info --format '{% raw %}{{ .Swarm.LocalNodeState }}{% endraw %}'"
+      register: swarm_state
+      changed_when: false
+      failed_when: false
+
+    - name: Read manager join token from the first manager
+      ansible.builtin.command: docker swarm join-token -q manager
+      delegate_to: "{{ groups['swarm_managers'][0] }}"
+      register: manager_join_token
+      changed_when: false
+      no_log: true
+      when:
+        - inventory_hostname != groups['swarm_managers'][0]
+        - swarm_state.stdout | trim != 'active'
+
+    - name: Join Swarm as manager
+      ansible.builtin.command: >-
+        docker swarm join --token {{ manager_join_token.stdout }}
+        {{ hostvars[groups['swarm_managers'][0]].ansible_host }}:2377
+      when:
+        - inventory_hostname != groups['swarm_managers'][0]
+        - swarm_state.stdout | trim != 'active'
+      no_log: true
+
+- name: Join Swarm workers
+  hosts: swarm_workers
+  become: true
+  tasks:
+    - name: Check Swarm state
+      ansible.builtin.command: "docker info --format '{% raw %}{{ .Swarm.LocalNodeState }}{% endraw %}'"
+      register: swarm_state
+      changed_when: false
+      failed_when: false
+
+    - name: Read worker join token from the first manager
+      ansible.builtin.command: docker swarm join-token -q worker
+      delegate_to: "{{ groups['swarm_managers'][0] }}"
+      register: worker_join_token
+      changed_when: false
+      no_log: true
+      when: swarm_state.stdout | trim != 'active'
+
+    - name: Join Swarm as worker
+      ansible.builtin.command: >-
+        docker swarm join --token {{ worker_join_token.stdout }}
+        {{ hostvars[groups['swarm_managers'][0]].ansible_host }}:2377
+      when: swarm_state.stdout | trim != 'active'
+      no_log: true
+
+- name: Apply Swarm node labels
+  hosts: swarm_managers:swarm_workers
+  become: true
+  tasks:
+    - name: Label Swarm node
+      ansible.builtin.command: >-
+        docker node update --label-add {{ item.key }}={{ item.value }} {{ inventory_hostname }}
+      delegate_to: "{{ groups['swarm_managers'][0] }}"
+      loop: "{{ (swarm_node_labels | default({})) | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}={{ item.value }}"
+      when:
+        - swarm_node_labels is defined
+        - swarm_node_labels | length > 0

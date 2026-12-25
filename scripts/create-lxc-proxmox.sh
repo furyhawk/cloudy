@@ -1,0 +1,422 @@
+#!/usr/bin/env bash
+#
+# create-lxc-proxmox.sh - provision unprivileged Debian LXC containers on
+# Proxmox VE for the Cloudy migration (Pi-hole + Docker/Swarm nodes).
+#
+# Typical usage (Proxmox reachable over SSH):
+#   PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --pihole
+#   PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --dev
+#   PVE_HOST=root@proxmox01 ./scripts/create-lxc-proxmox.sh --prod-manager
+#   PVE_HOST=root@proxmox01 ./scripts/create-lxc-proxmox.sh --prod-worker
+#
+# Run directly on the Proxmox host:
+#   ./create-lxc-proxmox.sh --dev
+#
+# The script is idempotent: existing containers are left untouched and only
+# started when stopped. Use --destroy to remove one.
+#
+# Requirements:
+#   - Proxmox VE 8.x (pct, pvesm, pveam)
+#   - SSH access to the Proxmox host when PVE_HOST is used
+#   - an SSH key pair; the public key is installed for root in the container
+
+set -euo pipefail
+
+if [[ -n "${BASH_SOURCE[0]:-}" && -e "${BASH_SOURCE[0]}" ]]; then
+  SCRIPT_PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/$(basename -- "${BASH_SOURCE[0]}")"
+else
+  SCRIPT_PATH=""
+fi
+SCRIPT_NAME="$(basename -- "${SCRIPT_PATH:-create-lxc-proxmox.sh}")"
+
+log() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m!!!\033[0m %s\n' "$*" >&2; }
+die() {
+  printf '\033[1;31mxxx\033[0m %s\n' "$*" >&2
+  exit 1
+}
+
+# ---------------------------------------------------------------------------
+# configuration - every value can be overridden from the environment
+# ---------------------------------------------------------------------------
+PVE_HOST="${PVE_HOST:-}"                     # e.g. root@192.168.50.210 (remote mode)
+PROFILE="dev"                                # dev | dev-worker | pihole | prod-manager | prod-worker
+
+VMID="${VMID:-}"
+LXC_NAME="${LXC_NAME:-}"
+LXC_IP="${LXC_IP:-}"
+IP_PREFIX="${IP_PREFIX:-192.168.50}"
+CIDR="${CIDR:-24}"
+GATEWAY="${GATEWAY:-192.168.50.1}"
+BRIDGE="${BRIDGE:-vmbr0}"
+VLAN_TAG="${VLAN_TAG:-}"
+NAMESERVER="${NAMESERVER:-}"
+SEARCHDOMAIN="${SEARCHDOMAIN:-}"
+CORES="${CORES:-}"
+MEMORY_MB="${MEMORY_MB:-}"
+SWAP_MB="${SWAP_MB:-0}"
+DISK_STORAGE="${DISK_STORAGE:-local-lvm}"
+DISK_SIZE="${DISK_SIZE:-}"                   # GiB
+FEATURES="${FEATURES:-}"
+DATA_PATH="${DATA_PATH:-}"                   # host path or Proxmox volume for /mnt/data
+TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
+TEMPLATE="${TEMPLATE:-}"
+TEMPLATE_SERIES="${TEMPLATE_SERIES:-debian-12-standard}"
+LXC_TAG="${LXC_TAG:-cloudy}"
+SSH_KEY="${SSH_KEY:-${HOME}/.ssh/id_rsa.pub}"
+SSH_PUBKEY="${SSH_PUBKEY:-}"
+FORCE="${FORCE:-0}"
+
+MODE=create
+ASSUME_YES=0
+ARGS=("$@")
+
+SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+  -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=8)
+SSH_KEY_FILE=""
+
+usage() {
+  cat <<EOF
+Usage: ${SCRIPT_NAME} [options]
+
+Provision an unprivileged Debian LXC container on Proxmox VE for Cloudy.
+
+Profiles:
+  --dev             Docker Swarm manager + Traefik edge  (VMID 241, .241)
+  --dev-worker      Docker Swarm worker                  (VMID 242, .242)
+  --pihole          Pi-hole DNS LXC (no Docker)          (VMID 240, .240)
+  --prod-manager    Production Swarm manager + edge      (VMID 250, .250)
+  --prod-worker     Production Swarm worker              (VMID 251, .251)
+  --destroy         Stop and remove the container (keeps DATA_PATH)
+
+Options:
+  -y, --yes         Skip the confirmation prompt used by --destroy
+  -h, --help        Show this help
+
+Environment (all optional; profile defaults are applied when unset):
+  PVE_HOST=root@proxmox00      Run Proxmox steps on a remote host
+  VMID=241 LXC_NAME=... LXC_IP=...
+  IP_PREFIX=192.168.50 CIDR=24 GATEWAY=192.168.50.1
+  NAMESERVER=192.168.50.1      DNS server configured in the container (default: gateway)
+  SEARCHDOMAIN=dev.furyhawk.lol
+  CORES=4 MEMORY_MB=12288 SWAP_MB=0 DISK_SIZE=64
+  DISK_STORAGE=local-lvm       Proxmox storage for the rootfs
+  BRIDGE=vmbr0 VLAN_TAG=       Network settings
+  FEATURES=nesting=1,keyctl=1  LXC features (Docker profiles)
+  DATA_PATH=/mnt/pve/nas/cloudy-dev
+                               Host dir (or volume) mounted at /mnt/data
+  TEMPLATE=local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
+                               Existing LXC template (otherwise auto-downloaded)
+  TEMPLATE_STORAGE=local TEMPLATE_SERIES=debian-12-standard
+  SSH_KEY=~/.ssh/id_rsa.pub SSH_PUBKEY=...
+  FORCE=0                      Allow an IP that already answers pings
+EOF
+}
+
+apply_profile() {
+  local profile="$1"
+  case "$profile" in
+    pihole)
+      VMID="${VMID:-240}" LXC_NAME="${LXC_NAME:-pihole}" LXC_IP="${LXC_IP:-${IP_PREFIX}.240}"
+      CORES="${CORES:-1}" MEMORY_MB="${MEMORY_MB:-512}" DISK_SIZE="${DISK_SIZE:-4}"
+      NAMESERVER="${NAMESERVER:-$GATEWAY}"
+      FEATURES="${FEATURES:-}"
+      DATA_PATH="${DATA_PATH:-}"
+      ;;
+    dev)
+      VMID="${VMID:-241}" LXC_NAME="${LXC_NAME:-cloudy-dev-01}" LXC_IP="${LXC_IP:-${IP_PREFIX}.241}"
+      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-12288}" DISK_SIZE="${DISK_SIZE:-64}"
+      NAMESERVER="${NAMESERVER:-$GATEWAY}"
+      SEARCHDOMAIN="${SEARCHDOMAIN:-dev.furyhawk.lol}"
+      FEATURES="${FEATURES:-nesting=1,keyctl=1}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-dev}"
+      ;;
+    dev-worker)
+      VMID="${VMID:-242}" LXC_NAME="${LXC_NAME:-cloudy-dev-02}" LXC_IP="${LXC_IP:-${IP_PREFIX}.242}"
+      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-64}"
+      NAMESERVER="${NAMESERVER:-$GATEWAY}"
+      SEARCHDOMAIN="${SEARCHDOMAIN:-dev.furyhawk.lol}"
+      FEATURES="${FEATURES:-nesting=1,keyctl=1}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-dev}"
+      ;;
+    prod-manager)
+      VMID="${VMID:-250}" LXC_NAME="${LXC_NAME:-cloudy-prod-01}" LXC_IP="${LXC_IP:-${IP_PREFIX}.250}"
+      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-64}"
+      NAMESERVER="${NAMESERVER:-$GATEWAY}"
+      SEARCHDOMAIN="${SEARCHDOMAIN:-furyhawk.lol}"
+      FEATURES="${FEATURES:-nesting=1,keyctl=1}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-prod}"
+      ;;
+    prod-worker)
+      VMID="${VMID:-251}" LXC_NAME="${LXC_NAME:-cloudy-prod-02}" LXC_IP="${LXC_IP:-${IP_PREFIX}.251}"
+      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-64}"
+      NAMESERVER="${NAMESERVER:-$GATEWAY}"
+      SEARCHDOMAIN="${SEARCHDOMAIN:-furyhawk.lol}"
+      FEATURES="${FEATURES:-nesting=1,keyctl=1}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-prod}"
+      ;;
+    *) die "unknown profile: ${profile}" ;;
+  esac
+}
+
+parse_args() {
+  while (($#)); do
+    case "$1" in
+      --dev) PROFILE=dev ;;
+      --dev-worker) PROFILE=dev-worker ;;
+      --pihole) PROFILE=pihole ;;
+      --prod-manager) PROFILE=prod-manager ;;
+      --prod-worker) PROFILE=prod-worker ;;
+      --destroy) MODE=destroy ;;
+      -y | --yes) ASSUME_YES=1 ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *) die "unknown option: $1 (see --help)" ;;
+    esac
+    shift
+  done
+}
+
+validate_config() {
+  [[ "$VMID" =~ ^[0-9]+$ ]] || die "VMID must be a number"
+  ((VMID >= 100)) || die "VMID must be >= 100"
+  [[ "$LXC_NAME" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "LXC_NAME must be a DNS-safe name"
+  [[ "$CIDR" =~ ^[0-9]+$ ]] || die "CIDR must be a number"
+  [[ -n "$LXC_IP" ]] || die "LXC_IP is required"
+  [[ "$CORES" =~ ^[0-9]+$ ]] || die "CORES must be a number"
+  [[ "$MEMORY_MB" =~ ^[0-9]+$ ]] || die "MEMORY_MB must be a number"
+  [[ "$DISK_SIZE" =~ ^[0-9]+$ ]] || die "DISK_SIZE must be a number (GiB)"
+}
+
+resolve_ssh_pubkey() {
+  if [[ -z "$SSH_PUBKEY" ]]; then
+    local key="${SSH_KEY/#\~/${HOME}}"
+    [[ -f "$key" ]] || die "SSH public key not found: ${key} (set SSH_KEY or SSH_PUBKEY)"
+    SSH_PUBKEY="$(head -n1 "$key")"
+  fi
+  [[ "$SSH_PUBKEY" == ssh-* ]] || die "SSH_PUBKEY does not look like an SSH public key"
+}
+
+write_ssh_key_file() {
+  SSH_KEY_FILE="$(mktemp "${TMPDIR:-/tmp}/lxc-proxmox-key.XXXXXX")"
+  printf '%s\n' "$SSH_PUBKEY" >"$SSH_KEY_FILE"
+  # shellcheck disable=SC2064
+  trap "rm -f '${SSH_KEY_FILE}'" EXIT
+}
+
+remote_mode() {
+  [[ -n "$PVE_HOST" && "${PVE_REMOTE:-0}" != "1" ]]
+}
+
+forward_env() {
+  local -a fwd=()
+  local var
+  for var in VMID LXC_NAME LXC_IP IP_PREFIX CIDR GATEWAY BRIDGE VLAN_TAG \
+    NAMESERVER SEARCHDOMAIN CORES MEMORY_MB SWAP_MB DISK_STORAGE DISK_SIZE \
+    FEATURES DATA_PATH TEMPLATE_STORAGE TEMPLATE TEMPLATE_SERIES LXC_TAG \
+    SSH_PUBKEY FORCE; do
+    if [[ -n "${!var:-}" ]]; then
+      fwd+=("${var}=${!var}")
+    fi
+  done
+  if ((${#fwd[@]})); then
+    printf '%q ' "${fwd[@]}"
+  fi
+}
+
+dispatch_remote() {
+  log "Provisioning on ${PVE_HOST}"
+  local env_str arg_str
+  env_str="$(forward_env)"
+  arg_str=""
+  if ((${#ARGS[@]})); then
+    arg_str="$(printf '%q ' "${ARGS[@]}")"
+  fi
+  # shellcheck disable=SC2029
+  ssh "${SSH_OPTS[@]}" "$PVE_HOST" "PVE_REMOTE=1 ${env_str}bash -s -- ${arg_str}" <"$SCRIPT_PATH"
+}
+
+# ---------------------------------------------------------------------------
+# Proxmox side
+# ---------------------------------------------------------------------------
+check_proxmox() {
+  command -v pct >/dev/null 2>&1 ||
+    die "pct not found - run this on a Proxmox VE host or set PVE_HOST"
+  [[ -d /etc/pve ]] || die "/etc/pve not found - this does not look like Proxmox VE"
+  case "$DATA_PATH" in
+    /*) mkdir -p -- "$DATA_PATH" ;;
+  esac
+  if command -v pvesm >/dev/null 2>&1; then
+    pvesm status --storage "$DISK_STORAGE" >/dev/null 2>&1 ||
+      die "storage '${DISK_STORAGE}' is not available (set DISK_STORAGE)"
+  fi
+}
+
+host_arch() {
+  case "$(uname -m)" in
+    x86_64 | amd64) echo amd64 ;;
+    aarch64 | arm64) echo arm64 ;;
+    *) echo amd64 ;;
+  esac
+}
+
+ensure_template() {
+  [[ -n "$TEMPLATE" ]] && return 0
+
+  local arch tpl
+  arch="$(host_arch)"
+  tpl="$(pveam list "$TEMPLATE_STORAGE" 2>/dev/null | awk '{print $1}' |
+    grep -E "${TEMPLATE_SERIES}_.*_${arch}\.tar\.(zst|xz)$" | sort -V | tail -n1 || true)"
+
+  if [[ -z "$tpl" ]]; then
+    command -v pveam >/dev/null 2>&1 || die "pveam not found; set TEMPLATE explicitly"
+    log "No ${TEMPLATE_SERIES} (${arch}) template found; updating template list"
+    pveam update >/dev/null
+    local remote_name
+    remote_name="$(pveam available --section system | awk '{print $2}' |
+      grep -E "${TEMPLATE_SERIES}_.*_${arch}\.tar\.(zst|xz)$" | sort -V | tail -n1 || true)"
+    [[ -n "$remote_name" ]] || die "no ${TEMPLATE_SERIES} template available for ${arch}; set TEMPLATE"
+    log "Downloading ${remote_name} into ${TEMPLATE_STORAGE}"
+    pveam download "$TEMPLATE_STORAGE" "$remote_name" >/dev/null
+    tpl="${TEMPLATE_STORAGE}:vztmpl/${remote_name}"
+  fi
+
+  TEMPLATE="$tpl"
+  log "Using LXC template ${TEMPLATE}"
+}
+
+ct_exists() {
+  pct config "$VMID" >/dev/null 2>&1
+}
+
+start_ct() {
+  if ! pct status "$VMID" | grep -q running; then
+    log "${LXC_NAME}: starting CT ${VMID}"
+    pct start "$VMID" >/dev/null
+    local i
+    for ((i = 0; i < 30; i++)); do
+      pct status "$VMID" | grep -q running && return 0
+      sleep 1
+    done
+    die "${LXC_NAME}: CT ${VMID} did not start"
+  fi
+}
+
+install_ssh_key() {
+  [[ -n "$SSH_KEY_FILE" && -f "$SSH_KEY_FILE" ]] || return 0
+  pct exec "$VMID" -- sh -c \
+    'mkdir -p /root/.ssh && chmod 700 /root/.ssh && cat > /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys' \
+    <"$SSH_KEY_FILE"
+  log "${LXC_NAME}: installed root SSH key"
+}
+
+create_ct() {
+  check_proxmox
+  write_ssh_key_file
+  ensure_template
+
+  if ct_exists; then
+    log "${LXC_NAME}: CT ${VMID} already exists - leaving it untouched"
+    start_ct
+    install_ssh_key
+    print_next_steps
+    return 0
+  fi
+
+  if qm status "$VMID" >/dev/null 2>&1; then
+    die "VMID ${VMID} is already used by a VM on this Proxmox host"
+  fi
+  if ping -c1 -W1 "$LXC_IP" >/dev/null 2>&1 && [[ "$FORCE" != "1" ]]; then
+    die "IP ${LXC_IP} is already answering; change LXC_IP or set FORCE=1"
+  fi
+
+  log "${LXC_NAME}: creating CT ${VMID} (${LXC_IP}/${CIDR}, ${CORES} vCPU, ${MEMORY_MB} MiB, ${DISK_SIZE} GiB)"
+  local -a args=(
+    --hostname "$LXC_NAME"
+    --description "managed by ${SCRIPT_NAME}: ${LXC_NAME} (${LXC_IP})"
+    --ostype debian
+    --arch "$(host_arch)"
+    --unprivileged 1
+    --cores "$CORES"
+    --memory "$MEMORY_MB"
+    --swap "$SWAP_MB"
+    --rootfs "${DISK_STORAGE}:${DISK_SIZE}"
+    --net0 "name=eth0,bridge=${BRIDGE}${VLAN_TAG:+,tag=${VLAN_TAG}},ip=${LXC_IP}/${CIDR},gw=${GATEWAY},type=veth"
+    --nameserver "$NAMESERVER"
+    --onboot 1
+  )
+  if [[ -n "$SEARCHDOMAIN" ]]; then
+    args+=(--searchdomain "$SEARCHDOMAIN")
+  fi
+  if [[ -n "$FEATURES" ]]; then
+    args+=(--features "$FEATURES")
+  fi
+  if [[ -n "$DATA_PATH" ]]; then
+    args+=(--mp0 "${DATA_PATH},mp=/mnt/data,backup=0")
+  fi
+
+  pct create "$VMID" "$TEMPLATE" "${args[@]}" >/dev/null
+  pct set "$VMID" --tags "$LXC_TAG" >/dev/null 2>&1 ||
+    warn "${LXC_NAME}: could not set tag '${LXC_TAG}' (ignored)"
+  start_ct
+  install_ssh_key
+  print_next_steps
+}
+
+destroy_ct() {
+  check_proxmox
+  if ! ct_exists; then
+    log "CT ${VMID} does not exist - nothing to destroy"
+    return 0
+  fi
+  if [[ "$ASSUME_YES" != "1" ]]; then
+    local answer
+    read -r -p "Destroy CT ${VMID} (${LXC_NAME})? This deletes its rootfs but not ${DATA_PATH:-/mnt/data}. [y/N] " answer
+    [[ "${answer,,}" =~ ^y(es)?$ ]] || die "aborted"
+  fi
+  if pct status "$VMID" | grep -q running; then
+    pct stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
+  fi
+  pct destroy "$VMID" --purge >/dev/null
+  log "Destroyed CT ${VMID} (${LXC_NAME}); ${DATA_PATH:-/mnt/data} was left untouched"
+}
+
+print_next_steps() {
+  local profile_inventory="dev"
+  case "$PROFILE" in
+    prod-*) profile_inventory="prod" ;;
+  esac
+  log "${LXC_NAME}: ready at ${LXC_IP}"
+  printf '    ssh root@%s\n' "$LXC_IP"
+  if [[ "$PROFILE" == pihole ]]; then
+    printf '    ansible-playbook -i ansible/inventory/%s.yml ansible/Playbooks/pihole.yml\n' "$profile_inventory"
+  else
+    printf '    ansible-playbook -i ansible/inventory/%s.yml ansible/Playbooks/proxmox-lxc.yml\n' "$profile_inventory"
+  fi
+}
+
+main() {
+  parse_args "${ARGS[@]}"
+  apply_profile "$PROFILE"
+  validate_config
+
+  if remote_mode; then
+    if [[ "$MODE" == create ]]; then
+      resolve_ssh_pubkey
+    fi
+    dispatch_remote
+    return 0
+  fi
+
+  if [[ "$MODE" == destroy ]]; then
+    destroy_ct
+    return 0
+  fi
+
+  resolve_ssh_pubkey
+  create_ct
+}
+
+main

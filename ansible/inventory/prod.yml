@@ -1,0 +1,28 @@
+---
+# Production inventory for the Proxmox LXC migration.
+# Keep hostnames equal to the LXC hostnames so Swarm node labels match.
+all:
+  vars:
+    ansible_user: root
+    ansible_python_interpreter: /usr/bin/python3
+    traefik_network: traefik-public
+    traefik_dynamic_config: true
+  children:
+    dns:
+      hosts: {}
+    swarm_managers:
+      hosts:
+        cloudy-prod-01:
+          ansible_host: 192.168.50.250
+          edge: true
+          swarm_advertise_addr: 192.168.50.250
+          swarm_node_labels:
+            traefik-public.traefik-public-certificates: "true"
+            edge: "true"
+            role: manager
+    swarm_workers:
+      hosts:
+        cloudy-prod-02:
+          ansible_host: 192.168.50.251
+          swarm_node_labels:
+            role: worker

@@ -1,8 +1,8 @@
 services:
 
   traefik:
-    # Use the latest v3.0.x Traefik image available
-    image: traefik:latest
+    # Pin Traefik; override TRAEFIK_VERSION in the env file for upgrades
+    image: traefik:${TRAEFIK_VERSION:-v3.8.3}
     ports:
       # - target: 53
       #   published: 53
@@ -50,6 +50,24 @@ services:
         published: 8082
         mode: host
     deploy:
+      restart_policy:
+        condition: any
+        delay: 5s
+        max_attempts: 3
+        window: 120s
+      update_config:
+        parallelism: 1
+        delay: 10s
+        order: stop-first
+        failure_action: rollback
+        monitor: 30s
+        max_failure_ratio: 0
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+        reservations:
+          memory: 128M
       placement:
         constraints:
           # Make the traefik service run only on the node with this label
@@ -112,13 +130,24 @@ services:
         # CrowdSec log acquisition for Traefik is label-based via docker source.
         - crowdsec.enable=true
         - crowdsec.labels.type=traefik
+    environment:
+      # Used by lego when ACME_DNSCHALLENGE=true with the namecheap provider
+      - NAMECHEAP_API_USER=${NAMECHEAP_API_USER:-}
+      - NAMECHEAP_API_KEY=${NAMECHEAP_API_KEY:-}
+      - NAMECHEAP_SANDBOX=${NAMECHEAP_SANDBOX:-false}
     volumes:
       # Add Docker as a mounted volume, so that Traefik can read the labels of other services
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      # Mount the volume to store the certificates
-      - traefik-public-certificates:/certificates
+      # Keep ACME state on persistent host storage instead of a node-local volume
+      - /mnt/data/traefik/acme.json:/certificates/acme.json
       # Mount the configuration file for Traefik
       - /mnt/data/config/traefik/services.yml:/etc/traefik/services.yml:ro
+    healthcheck:
+      test: ["CMD", "/traefik", "healthcheck", "--ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     logging:
       driver: "json-file"
       options:
@@ -166,12 +195,13 @@ services:
       - --entrypoints.metrics.address=:8082
       # Create the certificate resolver "le" for Let's Encrypt, uses the environment variable EMAIL
       - --certificatesresolvers.le.acme.email=${EMAIL?Variable not set}
-      # Store the Let's Encrypt certificates in the mounted volume
-      # - --certificatesresolvers.le.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
-      - --certificatesresolvers.le.acme.caserver=https://acme-v02.api.letsencrypt.org/directory
+      # Store the Let's Encrypt certificates in the mounted file
+      - --certificatesresolvers.le.acme.caserver=${ACME_CASERVER:-https://acme-v02.api.letsencrypt.org/directory}
       - --certificatesresolvers.le.acme.storage=/certificates/acme.json
-      # Use the TLS Challenge for Let's Encrypt
-      - --certificatesresolvers.le.acme.tlschallenge=true
+      # Challenge selection is env-driven; keep the TLS challenge as the legacy default
+      - --certificatesresolvers.le.acme.tlschallenge=${ACME_TLSCHALLENGE:-true}
+      - --certificatesresolvers.le.acme.dnschallenge=${ACME_DNSCHALLENGE:-false}
+      - --certificatesresolvers.le.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-namecheap}
       # Enable the access log, with HTTP requests
       - --accesslog=true
       # Buffer access log writes off the request path; CrowdSec still receives logs promptly
@@ -181,6 +211,8 @@ services:
       - --log.level=INFO
       # Enable the Dashboard and API
       - --api=true
+      # Expose /ping for the container healthcheck
+      - --ping=true
       # Enable Prometheus metrics for scraping by Prometheus
       # Metrics are served on the dedicated "metrics" entrypoint (port 8082)
       - --metrics.prometheus=true
@@ -225,9 +257,8 @@ services:
           - node.role==manager
 
 volumes:
-  # Create a volume to store the certificates, there is a constraint to make sure
-  # Traefik is always deployed to the same Docker node with the same volume containing
-  # the HTTPS certificates
+  # Legacy ACME volume; certificates now live in /mnt/data/traefik/acme.json.
+  # Kept declared so an existing host can still deploy this file without pruning it.
   traefik-public-certificates:
 
 networks:

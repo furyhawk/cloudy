@@ -60,8 +60,8 @@ Scale-out is horizontal: add an unprivileged LXC on another Proxmox node, run th
 | Prod layout | Dedicated Swarm on proxmox01: `cloudy-prod-01` (manager + edge) + worker LXC(s); optionally 3 managers for quorum | Separate blast radius, security posture and upgrade cadence; same repo/stacks promoted via env. |
 | Local domain | Owned domain subdomain: `dev.furyhawk.lol` (dev), `furyhawk.lol` (prod). No `.local` | Allows public-CA issuance via DNS-01 and matches prod naming; `.local` is mDNS and has TLS/interop issues. One `DOMAIN` per environment. |
 | DNS | **Pi-hole** (existing `192.168.50.155` or dedicated LXC) with dnsmasq wildcard `address=/dev.furyhawk.lol/<edge IP>`; OPNsense/Unbound or Technitium only as secondary/fallback | Pi-hole is already on the LAN at `.155`; one dnsmasq line covers apex + all subdomains, so zero DNS change per new service. Not inside Swarm. |
-| TLS dev | Let's Encrypt **DNS-01 wildcard** via DNS provider token (recommended when internet + API token available); fallback: local step-ca ACME | DNS-01 works even though dev A records point at private IPs. LE HTTP-01/TLS-ALPN cannot validate private-only names. |
-| TLS prod | LE DNS-01 wildcard (preferred) or HTTP-01/TLS-ALPN for public names; same resolver name `le` | One wildcard cert per env avoids per-host rate limits; existing router labels need no change. |
+| TLS dev | Let's Encrypt **DNS-01** via DNS provider token (recommended when internet + API token available); fallback: local step-ca ACME | DNS-01 works even though dev A records point at private IPs. LE HTTP-01/TLS-ALPN cannot validate private-only names. |
+| TLS prod | LE DNS-01 (per-host by default, wildcard optional) or HTTP-01/TLS-ALPN for public names; same resolver name `le` | Existing router labels need no change; DNS-01 also covers internal-only names. |
 | Cert storage | Bind mount `/mnt/data/traefik/acme.json` (0600) instead of named volume | Survives LXC rebuild, backed up with data; single writer per cluster. |
 | Storage | LXC rootfs on `local-lvm`/SSD; `/mnt/data` via Proxmox `mp0` (ZFS dataset for dev, CephFS/NFS for multi-node prod); keep `/var/lib/docker` local | Overlay2/data-root should not live on NFS; Proxmox-managed mount keeps app data outside the disposable rootfs. |
 | Config | Per-environment env files (`swarm/env/*.env`, gitignored values + `.example`), explicit vars, no shell-profile dependency | Same behavior from workstation, CI and LXC; secrets can be SOPS-encrypted or injected by CI. |
@@ -118,7 +118,7 @@ Notes:
 ## Provisioning and bootstrap (IaC)
 
 1. **Provision LXCs** with OpenTofu + `bpg/proxmox` under `infra/proxmox/` (per-env tfvars, remote state outside repo). If avoiding OpenTofu, add `scripts/create-lxc-proxmox.sh` modeled on `create-k8s-proxmox.sh` (uses `pct` over SSH from the Proxmox host) with the same inputs.
-2. **Ansible bootstrap** (`ansible/playbooks/proxmox-lxc.yml`, roles `base`, `docker`, `swarm`, `data`, `traefik_config`, `dns`):
+2. **Ansible bootstrap** (`ansible/Playbooks/proxmox-lxc.yml` + `ansible/inventory/{dev,prod}.yml`):
    - base packages, timezone, `deploy` SSH user + sudo, key-only SSH, hostname/Search domain
    - install Docker CE, write `/etc/docker/daemon.json` (bounded log driver, metrics), add deploy user to `docker` group
    - `docker swarm init --advertise-addr <node-ip>` on the manager; join token saved/secret-managed; workers run `docker swarm join`
@@ -157,32 +157,41 @@ Notes:
 
 Keep router label `tls.certresolver=le` in all environments; change only resolver static config via env:
 
-### Dev — Option A (recommended): LE DNS-01 wildcard
+### Dev — Option A (recommended when Namecheap API access works): LE DNS-01 via Namecheap
 
-- Requires a DNS provider API token (e.g. Cloudflare `CF_DNS_API_TOKEN` secret in env/Swarm secret).
+- Requires Namecheap API credentials (`NAMECHEAP_API_USER`, `NAMECHEAP_API_KEY`) in the env file / Swarm secret; optional `NAMECHEAP_SANDBOX=false`.
 - Traefik flags:
   - `--certificatesresolvers.le.acme.caserver=https://acme-v02.api.letsencrypt.org/directory`
   - `--certificatesresolvers.le.acme.dnschallenge=true`
-  - `--certificatesresolvers.le.acme.dnschallenge.provider=cloudflare`
-  - wildcard via `--certificatesresolvers.le.acme.domains=*.dev.furyhawk.lol` (or on-demand host certs; wildcard avoids rate limits)
+  - `--certificatesresolvers.le.acme.dnschallenge.provider=namecheap`
+- Traefik issues **per-host certificates on demand** for each router `Host(...)` rule using DNS-01 TXT records; no public A record or inbound challenge is needed, and existing router labels stay unchanged.
 - Works with private A records; browsers trust it without installing a CA.
-- One wildcard cert per environment; avoid `tls: true` self-signed routers from the legacy local files.
+- Avoid `tls: true` self-signed routers from the legacy local files.
 
-### Dev — Option B (offline / no DNS API token): local CA
+Namecheap DNS-01 constraints (important):
+
+- **API access is gated**: enable API access in Namecheap (`Profile > Tools > API Access`), satisfy Namecheap's eligibility rules (account balance/spend or domain count), and **whitelist the egress IPv4** used by the Proxmox/Docker host. Namecheap only accepts IPv4 whitelist entries; the provider auto-detects the public egress IP, so a dynamic home IP will break issuance until the whitelist is updated.
+- **BasicDNS only**: the domain must use Namecheap BasicDNS (custom nameservers/third-party DNS are not manageable through the API).
+- **Whole-zone rewrites**: `namecheap.domains.dns.setHosts` replaces the complete host list, and lego has no mutex around it. Concurrent per-host certificate issuance can race and clobber `_acme-challenge` TXT records. Serialize stack deployments while certs are being issued, or pre-issue a **wildcard** cert (`*.dev.furyhawk.lol`); in Traefik v3.8 wildcard generation is configured through a dynamic TLS store (`tls.stores.default.defaultGeneratedCert` with `resolver: le` + wildcard domain), not a static `acme.domains` flag.
+- **Rate limits**: Namecheap allows roughly 50 calls/min, 700/hour, 8000/day; each challenge takes several get/set calls.
+- Prefer a dedicated Namecheap account/API user with minimal exposure because the API key is account-wide and can edit DNS for all domains in the account.
+
+### Dev — Option B (offline / no DNS API access): local CA
 
 - Run step-ca in a small LXC (or alongside Pi-hole in a dedicated CA LXC, not in the edge) and point Traefik at its ACME directory:
   - `--certificatesresolvers.le.acme.caserver=https://step-ca.lan:9000/acme/acme/directory`
   - `--certificatesresolvers.le.acme.httpchallenge=true` (or `tlschallenge=true`; step-ca does not support ACME DNS-01)
   - mount step-ca root CA into Traefik and set `SSL_CERT_FILE=/certs/root_ca.crt` (Go trust store), and
   - distribute the CA root to dev machines (Ansible/MDM/keychain/trust store).
-- Do not set wildcard `acme.domains` here; per-host on-demand certs are issued for router `Host(...)` rules.
+- Per-host on-demand certs are issued for router `Host(...)` rules.
 
 Rules of thumb:
 
 - LE HTTP-01/TLS-ALPN-01 require the validation server to reach the name over the public internet — impossible for private-only dev names. Use DNS-01 or a local CA.
 - Make `core.yml` challenge flags env-selectable while preserving the current default (`tlschallenge=true`) for the existing host.
-- Store acme state at `/mnt/data/traefik/acme.json` (`0600`). One Traefik writer per cluster. For multi-edge prod, keep a single edge or pre-issue the wildcard cert (step-ca/cron) and serve it via file provider (`tls.stores.default.defaultCertificate`) — don't race ACME across nodes on shared storage.
-- Prod public names can use the same wildcard cert (`*.furyhawk.lol`); add `--certificatesresolvers.le.acme.domains=*.furyhawk.lol` in prod env if using DNS-01.
+- Store acme state at `/mnt/data/traefik/acme.json` (`0600`). One Traefik writer per cluster. For multi-edge prod, keep a single edge or pre-issue a wildcard cert (step-ca/cron) and serve it via file provider (`tls.stores.default.defaultCertificate`) — don't race ACME across nodes on shared storage.
+- Prod public names can use the same Namecheap DNS-01 flow; a wildcard cert (`*.furyhawk.lol`) is preferable for Namecheap to minimize API calls and avoid concurrent whole-zone rewrites.
+- If Namecheap API access or IP whitelisting is a blocker for the local dev environment, prefer Option B (step-ca) for dev and reserve Namecheap DNS-01 for prod.
 
 ## `swarm/core.yml` changes (surgical)
 
@@ -194,10 +203,10 @@ Rules of thumb:
    - --certificatesresolvers.le.acme.storage=/certificates/acme.json
    - --certificatesresolvers.le.acme.tlschallenge=${ACME_TLSCHALLENGE:-true}
    - --certificatesresolvers.le.acme.dnschallenge=${ACME_DNSCHALLENGE:-false}
-   - --certificatesresolvers.le.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-cloudflare}
+   - --certificatesresolvers.le.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-namecheap}
    ```
-   Add `ACME_DOMAINS` only if empty values are tolerated by Traefik; otherwise use a per-env file-provider TLS store or keep on-demand host certs. Verify flag behavior during implementation.
-   Add `CF_DNS_API_TOKEN` to Traefik environment when DNS challenge is enabled (source from Swarm secret in prod).
+   Implemented without `acme.domains`: Traefik issues per-host certificates on demand for router `Host(...)` rules using DNS-01. In Traefik v3.8 a wildcard cert uses the dynamic TLS store `defaultGeneratedCert` (with `resolver: le` + wildcard domain), not a static `acme.domains` flag.
+   `NAMECHEAP_API_USER`, `NAMECHEAP_API_KEY`, and `NAMECHEAP_SANDBOX` are passed to Traefik environment (source the key from a Swarm secret in prod).
 3. **Cert persistence**: replace `traefik-public-certificates:/certificates` with `/mnt/data/traefik/acme.json:/certificates/acme.json` (file mounted rw, `0600`, owned by root inside CT). Keep the named volume path unused/removable.
 4. **Health + rollout**:
    - add `--ping=true` and healthcheck `test: ["CMD", "/traefik", "healthcheck", "--ping"]`
@@ -228,8 +237,8 @@ Rules of thumb:
   - `swarm/env/common.env.example` (shared, non-secret defaults)
   - `swarm/env/dev.env.example` + `swarm/env/dev.env` (gitignored)
   - `swarm/env/prod.env.example` + `swarm/env/prod.env` (gitignored; SOPS-encrypted variant optional)
-  - Must include explicit: `DOMAIN`, `LOCALDOMAIN` (until retired), `EMAIL`, `USERNAME`, `HASHED_PASSWORD`, `ACME_CASERVER`, `ACME_TLSCHALLENGE`, `ACME_DNSCHALLENGE`, `ACME_DNS_PROVIDER`, `CF_DNS_API_TOKEN` (if DNS-01), `TRAEFIK_HTTPS_MIDDLEWARES`, DB host/user/password, `PUID`/`PGID`, `TZ`, storage paths.
-  - `swarm/.env` remains as-is for the existing host until migration completes; update `swarm/.env.example` with new vars.
+  - Must include explicit: `DOMAIN`, `LOCALDOMAIN` (until retired), `EMAIL`, `USERNAME`, `HASHED_PASSWORD`, `ACME_CASERVER`, `ACME_TLSCHALLENGE`, `ACME_DNSCHALLENGE`, `ACME_DNS_PROVIDER`, `NAMECHEAP_API_USER`, `NAMECHEAP_API_KEY`, `NAMECHEAP_SANDBOX` (if DNS-01), `TRAEFIK_HTTPS_MIDDLEWARES`, DB host/user/password, `PUID`/`PGID`, `TZ`, storage paths.
+  - `swarm/.env` remains as-is for the existing host until migration completes; new vars live in `swarm/env/*.env.example`.
 - Makefile:
   - `ENV ?= dev`; source `swarm/env/$(ENV).env`
   - `DOCKER_CONTEXT ?= cloudy-$(ENV)`; use `docker --context $(DOCKER_CONTEXT) stack deploy ...` (create context once: `docker context create cloudy-dev --docker "host=ssh://deploy@192.168.50.241"`)
@@ -300,13 +309,14 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 
 | File | Action | Details |
 | --- | --- | --- |
-| `infra/proxmox/*` | **New** | OpenTofu `bpg/proxmox` LXC resources, per-env tfvars (or `scripts/create-lxc-proxmox.sh` fallback) |
-| `ansible/playbooks/proxmox-lxc.yml`, `ansible/roles/{base,docker,swarm,data,traefik_config,pihole}/` | **New** | Bootstrap, Swarm init/join, labels, mounts, config copy, Pi-hole DNS drop-in |
-| `ansible/roles/pihole/templates/99-cloudy.conf.j2` | **New** | Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/{{ edge_ip }}` (applied to `.155` or the `pihole` LXC) |
-| `ansible/inventory/dev.yml`, `ansible/inventory/prod.yml` | **New** | Node inventory with roles/labels |
-| `swarm/core.yml` | **Modify** | Env-driven ACME flags, pinned image, acme bind mount, healthcheck, update_config, resource limits |
-| `swarm/env/common.env.example`, `dev.env.example`, `prod.env.example` | **New** | Explicit env layout; no dependency on `99profile.sh` |
-| `swarm/.env.example` | **Modify** | Document new vars (`ACME_*`, `CF_DNS_API_TOKEN`, `DOMAIN`, `EMAIL`, auth) |
+| `scripts/create-lxc-proxmox.sh` | **New (done)** | Idempotent `pct` provisioner with profiles `pihole`, `dev`, `dev-worker`, `prod-manager`, `prod-worker`; OpenTofu `bpg/proxmox` remains an optional future replacement |
+| `ansible/Playbooks/proxmox-lxc.yml` | **New (done)** | Bootstrap, Docker install, Swarm init/join, labels, mounts, config copy |
+| `ansible/Playbooks/pihole.yml`, `ansible/Playbooks/templates/99-cloudy.conf.j2` | **New (done)** | Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/{{ edge_ip }}` (applied to `.155` or the `pihole` LXC) |
+| `ansible/Playbooks/templates/docker-daemon.json.j2` | **New (done)** | Docker log rotation / daemon defaults |
+| `ansible/inventory/dev.yml`, `ansible/inventory/prod.yml` | **New (done)** | Node inventory with roles/labels |
+| `swarm/core.yml` | **Modify (done)** | Env-driven ACME flags, pinned image, acme bind mount, healthcheck, update_config, resource limits |
+| `swarm/env/common.env.example`, `dev.env.example`, `prod.env.example` | **New (done)** | Explicit env layout; no dependency on `99profile.sh`; `.gitignore` updated to keep examples only |
+| `swarm/.env.example` | **No change** | New vars are documented in `swarm/env/*.env.example` instead |
 | `swarm/services.yml`, `authentik.yml`, `docmost.yml`, `prometheus/prometheus.yml` | **Modify** | Remove hardcoded `192.168.50.220`; env-driven DB/proxy/targets |
 | `makefile` | **Modify** | `ENV ?= dev`, Docker context / remote deploy, provisioning targets, no `git pull` on deploy |
 | `README.md`, `AGENTS.md` | **Modify** | LXC topology, DNS/TLS, deploy/runbook notes |
@@ -338,7 +348,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 ## Open questions (defaults chosen unless you say otherwise)
 
 - DNS runtime: Pi-hole (default) — reuse existing `.155` if standalone, or a new dedicated `pihole` LXC; OPNsense Unbound only as secondary/fallback (Pi-hole replaces OPNsense as the primary LAN resolver).
-- Dev TLS: LE DNS-01 wildcard with Cloudflare token (default if available) vs local step-ca.
+- Dev TLS: LE DNS-01 via Namecheap API (default, requires API eligibility + IPv4 egress whitelist) vs local step-ca (no Namecheap dependency).
 - Prod domain: `furyhawk.lol` (default) vs a dedicated `prod.furyhawk.lol`.
 - Prod cluster: separate Swarm (default) vs joining prod LXC to the existing Swarm with `env` labels.
 - Shared storage: CephFS (default if Proxmox Ceph exists) vs NFS export.

@@ -22,11 +22,12 @@
 - `makefile`: top-level operator commands for Compose and Swarm deploys.
 - `compose.yml` + `compose/`: Docker Compose configuration assembled via `include:`.
 - `swarm/`: Docker Swarm stacks, environment-driven labels, and Traefik config.
+- `swarm/env/`: per-environment env examples (`common`, `dev`, `prod`); real `.env` files are gitignored.
 - `cluster/`: Kubernetes manifests and Helm charts.
-- `ansible/`: playbooks and RKE2 automation.
+- `ansible/`: playbooks and RKE2 automation; `ansible/Playbooks/` holds the Proxmox LXC bootstrap/Pi-hole playbooks and `ansible/inventory/` the dev/prod inventories.
 - `webhook/`: Poetry-managed Flask app.
 - `src/`: Streamlit app and Python requirements.
-- `scripts/`: setup, build, and smoke-test scripts.
+- `scripts/`: setup, build, and smoke-test scripts; `create-lxc-proxmox.sh` provisions the migration LXCs.
 
 ## Build Commands
 - Full local compose stack: `make serve`
@@ -39,6 +40,10 @@
 - Swarm core deploy: `make deploy-core`
 - Swarm app deploy: `make deploy-apps`
 - Swarm services deploy: `make deploy-services`
+- Proxmox LXC provision (dev): `PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --dev`
+- Proxmox LXC bootstrap: `make bootstrap ENV=dev`
+- Proxmox Pi-hole DNS config: `make pihole ENV=dev`
+- Proxmox stack deploy: `make deploy-stack ENV=dev STACK=<stack> DOCKER_CONTEXT=cloudy-dev`
 - Ansible RKE2 cluster bootstrap: `cd ansible/rke2 && ansible-playbook site.yaml -i inventory/hosts.ini --key-file ~/.ssh/id_rsa -K`
 
 ## Fast Debug Workflow

@@ -128,6 +128,10 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+# Proxmox/Swarm per-environment files: keep examples, ignore real values
+!swarm/env/
+swarm/env/*
+!swarm/env/*.example
 
 # Spyder project settings
 .spyderproject

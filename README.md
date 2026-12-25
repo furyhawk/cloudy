@@ -44,6 +44,53 @@ make deploy-core
 docker service logs core_traefik --details
 ```
 
+## Proxmox LXC Deployment (Migration Path)
+Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
+
+1. Provision the Pi-hole and dev Swarm LXCs on the Proxmox host (skip `--pihole` if reusing the existing Pi-hole at `192.168.50.155`):
+   ```bash
+   PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --pihole
+   PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --dev
+   ```
+2. Configure the Pi-hole wildcard (`*.dev.furyhawk.lol -> 192.168.50.241`) and confirm the inventory host/vars in `ansible/inventory/dev.yml`:
+   ```bash
+   make pihole ENV=dev
+   ```
+   If you provisioned a new `pihole` LXC instead of reusing `192.168.50.155`, install Pi-hole in it first (official installer); the playbook only manages the dnsmasq drop-in. Pi-hole v6: use `/etc/pihole/dnsmasq.d/99-cloudy.conf` and enable `misc.etc_dnsmasq_d = true` in `/etc/pihole/pihole.toml` (see the playbook warning).
+3. Create the per-environment files from the examples and fill in secrets (they are gitignored):
+   ```bash
+   cp swarm/env/common.env.example swarm/env/common.env
+   cp swarm/env/dev.env.example swarm/env/dev.env
+   ```
+   DNS-01 uses Namecheap: set `NAMECHEAP_API_USER` / `NAMECHEAP_API_KEY`, enable API access in Namecheap, whitelist the host's egress IPv4, and keep the domain on Namecheap BasicDNS. Namecheap rewrites the full host list per challenge, so serialize cert issuance or prefer a wildcard certificate; if Namecheap API access is a blocker for dev, use the local step-ca option in the plan.
+4. Bootstrap Docker, Swarm, node labels, `/mnt/data`, and the Traefik dynamic config on the LXC:
+   ```bash
+   make bootstrap ENV=dev
+   ```
+5. Deploy from a workstation using a Docker context over SSH:
+   ```bash
+   docker context create cloudy-dev --docker "host=ssh://root@192.168.50.241"
+   make deploy-core ENV=dev DOCKER_CONTEXT=cloudy-dev EDGE_HOST=root@192.168.50.241
+   make deploy-stack ENV=dev STACK=services DOCKER_CONTEXT=cloudy-dev
+   ```
+   Setting `EDGE_HOST` or `DOCKER_CONTEXT` skips the local `setup-traefik` copy; Ansible already placed `/mnt/data/config/traefik/services.yml` and `/mnt/data/traefik/acme.json`. Without either, the new targets still work locally and fall back to `swarm/.env` when no env file exists. Add any remaining stack-specific variables from `swarm/.env` to the new env file as you migrate each stack.
+6. Validate:
+   ```bash
+   dig +short app.dev.furyhawk.lol @192.168.50.155
+   curl -I https://dashboard.dev.furyhawk.lol
+   ssh root@192.168.50.241 docker service ls
+   ```
+7. Production uses the same commands with the prod profile/inventory/env:
+   ```bash
+   PVE_HOST=root@proxmox01 ./scripts/create-lxc-proxmox.sh --prod-manager
+   PVE_HOST=root@proxmox01 ./scripts/create-lxc-proxmox.sh --prod-worker
+   cp swarm/env/prod.env.example swarm/env/prod.env
+   make bootstrap ENV=prod
+   make deploy-core ENV=prod DOCKER_CONTEXT=cloudy-prod EDGE_HOST=root@192.168.50.250
+   ```
+
+The legacy `make deploy-<stack>` targets still use `swarm/.env` and the local Docker CLI; use `deploy-core` / `deploy-stack` with `ENV` and `DOCKER_CONTEXT` for the new LXC hosts.
+
 ## CrowdSec Runbook (Swarm + Traefik)
 
 ### 1) Set keys in swarm env

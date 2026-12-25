@@ -2,6 +2,19 @@
 
 # Variables
 
+# Environment: selects swarm/env/$(ENV).env; falls back to ./swarm/.env when absent
+ENV ?= dev
+ENV_FILE ?= ./swarm/env/$(ENV).env
+COMMON_ENV_FILE ?= ./swarm/env/common.env
+# Optional Docker context for remote deploys (e.g. cloudy-dev)
+DOCKER_CONTEXT ?=
+DOCKER_CTX := $(if $(DOCKER_CONTEXT),--context $(DOCKER_CONTEXT),)
+# Edge host for config sync; empty keeps the legacy local /mnt/data copy
+EDGE_HOST ?=
+PVE_HOST ?=
+LXC_PROFILE ?= dev
+STACK ?= core
+
 # Log window for `logs-traefik` / `logs-traefik-follow`, override with `make logs-traefik SINCE=30m`
 SINCE ?= 10m
 
@@ -25,30 +38,39 @@ deploy-local-core: pull
 	set +a ;\
 	docker stack deploy --compose-file ./swarm/local_core.yml core ;\
 	}
-deploy-core: pull setup-traefik
+CORE_SETUP := $(if $(or $(EDGE_HOST),$(DOCKER_CONTEXT)),,setup-traefik)
+deploy-core: $(CORE_SETUP)
+	@echo "Deploying the core stack (ENV=$(ENV))..."
 	{ \
 	echo "Deploying the core stack..." ;\
 	set -a ;\
-	. ./swarm/.env ;\
+	if [ -f $(COMMON_ENV_FILE) ]; then . $(COMMON_ENV_FILE); fi ;\
+	if [ -f $(ENV_FILE) ]; then . $(ENV_FILE); else . ./swarm/.env; fi ;\
 	set +a ;\
-	docker stack deploy --compose-file ./swarm/core.yml core ;\
+	docker $(DOCKER_CTX) stack deploy --compose-file ./swarm/core.yml core ;\
 	}
 remove-core:
-	docker stack rm core
+	docker $(DOCKER_CTX) stack rm core
 
 logs-traefik:
 	@echo "Showing Traefik logs since $(SINCE)..."
-	docker service logs --since $(SINCE) core_traefik
+	docker $(DOCKER_CTX) service logs --since $(SINCE) core_traefik
 
 logs-traefik-follow:
 	@echo "Following Traefik logs (Ctrl+C to stop)..."
-	docker service logs -f --since $(SINCE) core_traefik
+	docker $(DOCKER_CTX) service logs -f --since $(SINCE) core_traefik
 
 setup-traefik:
 	{ \
 	echo "Setting up traefik dynamic config on host..." ;\
-	mkdir -p /mnt/data/config/traefik ;\
-	cmp -s ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml 2>/dev/null || cp ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml ;\
+	if [ -n "$(EDGE_HOST)" ]; then \
+		ssh $(EDGE_HOST) 'mkdir -p /mnt/data/config/traefik /mnt/data/traefik && touch /mnt/data/traefik/acme.json && chmod 600 /mnt/data/traefik/acme.json' ;\
+		scp ./swarm/traefik/services.yml $(EDGE_HOST):/mnt/data/config/traefik/services.yml ;\
+	else \
+		mkdir -p /mnt/data/config/traefik /mnt/data/traefik ;\
+		[ -f /mnt/data/traefik/acme.json ] || { touch /mnt/data/traefik/acme.json && chmod 600 /mnt/data/traefik/acme.json ; } ;\
+		cmp -s ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml 2>/dev/null || cp ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml ;\
+	fi ;\
 	}
 
 setup-crowdsec:
@@ -392,4 +414,26 @@ k8s-setup:
 k8s-up:
 	@echo "Applying Kubernetes up phase..."
 	kubectl apply -k ./kubernetes/swarm-converted/phases/up
+
+# --- Proxmox LXC migration ---
+provision-lxc:
+	@echo "Provisioning $(LXC_PROFILE) LXC on $(PVE_HOST)..."
+	PVE_HOST="$(PVE_HOST)" ./scripts/create-lxc-proxmox.sh --$(LXC_PROFILE)
+
+bootstrap:
+	ansible-playbook -i ansible/inventory/$(ENV).yml ansible/Playbooks/proxmox-lxc.yml
+
+pihole:
+	ansible-playbook -i ansible/inventory/$(ENV).yml ansible/Playbooks/pihole.yml
+
+deploy-stack:
+	@echo "Deploying stack $(STACK) (ENV=$(ENV))..."
+	{ \
+	echo "Deploying stack $(STACK)..." ;\
+	set -a ;\
+	if [ -f $(COMMON_ENV_FILE) ]; then . $(COMMON_ENV_FILE); fi ;\
+	if [ -f $(ENV_FILE) ]; then . $(ENV_FILE); else . ./swarm/.env; fi ;\
+	set +a ;\
+	docker $(DOCKER_CTX) stack deploy --compose-file ./swarm/$(STACK).yml $(STACK) ;\
+	}
 # git submodule update --init --recursive

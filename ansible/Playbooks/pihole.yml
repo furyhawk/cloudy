@@ -1,0 +1,53 @@
+---
+# Configure the Pi-hole dnsmasq wildcard for the dev domain.
+# Usage: ansible-playbook -i ansible/inventory/dev.yml ansible/Playbooks/pihole.yml
+- name: Configure Pi-hole wildcard DNS
+  hosts: dns
+  become: true
+  gather_facts: false
+  vars:
+    pihole_domain: "{{ pihole_zone | default('dev.furyhawk.lol') }}"
+    pihole_edge: "{{ pihole_edge_ip | default('192.168.50.241') }}"
+  tasks:
+    - name: Detect Pi-hole v6 configuration
+      ansible.builtin.stat:
+        path: /etc/pihole/pihole.toml
+      register: pihole_v6_toml
+
+    - name: Warn about Pi-hole v6 dnsmasq drop-in setting
+      ansible.builtin.debug:
+        msg: >-
+          Pi-hole v6 detected: ensure /etc/pihole/pihole.toml sets
+          misc.etc_dnsmasq_d = true (or add the address line to misc.dnsmasq_lines),
+          then restart pihole-FTL.
+      when: pihole_v6_toml.stat.exists
+
+    - name: Select dnsmasq config path
+      ansible.builtin.set_fact:
+        pihole_dnsmasq_file: >-
+          {{ pihole_dnsmasq_conf_path | default(
+               '/etc/pihole/dnsmasq.d/99-cloudy.conf' if pihole_v6_toml.stat.exists
+               else '/etc/dnsmasq.d/99-cloudy.conf') }}
+
+    - name: Ensure dnsmasq config directory exists
+      ansible.builtin.file:
+        path: "{{ pihole_dnsmasq_file | dirname }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install Pi-hole wildcard DNS config
+      ansible.builtin.template:
+        src: templates/99-cloudy.conf.j2
+        dest: "{{ pihole_dnsmasq_file }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart pihole-FTL
+
+  handlers:
+    - name: Restart pihole-FTL
+      ansible.builtin.systemd:
+        name: pihole-FTL
+        state: restarted
