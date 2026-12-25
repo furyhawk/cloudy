@@ -8,7 +8,7 @@
 ./vackup.sh export portainer_portainer-data portainer_portainer-data.tar.gz
 ./vackup.sh export searxng_searxng_data searxng_searxng_data.tar.gz
 ./vackup.sh export searxng_valkey_data2 searxng_valkey_data2.tar.gz
-./vackup.sh export services_postgres_data services_postgres_data.tar.gz
+./vackup.sh export services_postgres_data18 services_postgres_data18.tar.gz
 ./vackup.sh export services_minio_data services_minio_data.tar.gz
 ./vackup.sh export nextcloud_db nextcloud_db.tar.gz
 # ./vackup.sh export nextcloud_nextcloud nextcloud_nextcloud.tar.gz

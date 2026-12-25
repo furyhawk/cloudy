@@ -6,4 +6,4 @@
 ./vackup.sh import portainer_portainer-data.tar.gz portainer_portainer-data
 ./vackup.sh import searxng_searxng_data.tar.gz searxng_searxng_data
 ./vackup.sh import searxng_valkey_data2.tar.gz searxng_valkey_data2
-./vackup.sh import services_postgres_data.tar.gz services_postgres_data
+./vackup.sh import services_postgres_data18.tar.gz services_postgres_data18
