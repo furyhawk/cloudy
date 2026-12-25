@@ -16,6 +16,11 @@ services:
     deploy:
       restart_policy:
         condition: any
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - /mnt/data/crowdsec/acquis.yaml:/etc/crowdsec/acquis.yaml:ro
       # Trusted source IPs/ranges; kept out of detection so they can never be banned.
@@ -42,6 +47,11 @@ services:
     deploy:
       restart_policy:
         condition: any
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   socket-proxy:
     image: lscr.io/linuxserver/socket-proxy:latest
@@ -76,6 +86,11 @@ services:
     deploy:
       restart_policy:
         condition: any
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - '/var/run/docker.sock:/var/run/docker.sock:ro'
     tmpfs:

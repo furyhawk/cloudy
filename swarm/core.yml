@@ -119,6 +119,11 @@ services:
       - traefik-public-certificates:/certificates
       # Mount the configuration file for Traefik
       - /mnt/data/config/traefik/services.yml:/etc/traefik/services.yml:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     command:
       # Enable Docker in Traefik, so that it reads labels from Docker services
       - --providers.docker
@@ -169,6 +174,8 @@ services:
       - --certificatesresolvers.le.acme.tlschallenge=true
       # Enable the access log, with HTTP requests
       - --accesslog=true
+      # Buffer access log writes off the request path; CrowdSec still receives logs promptly
+      - --accesslog.bufferingSize=100
       # Enable the Traefik log, for configurations and errors
       - --log=true
       - --log.level=INFO
