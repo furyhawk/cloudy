@@ -1,0 +1,345 @@
+# Plan: Proxmox LXC Hosting with Traefik and Local Domain Routing
+
+Host the repo's Docker Swarm stacks (starting from [swarm/core.yml](../swarm/core.yml)) on Proxmox LXC containers: a local-network development environment with local DNS + HTTPS, designed to scale by adding LXC nodes and to promote to production on another Proxmox node with minimal change.
+
+## Current state (repo facts that shape the plan)
+
+- [swarm/core.yml](../swarm/core.yml) is Swarm-native Traefik v3:
+  - provider is `swarm` + `docker`, services opt in via labels and `traefik.constraint-label=traefik-public`
+  - placement pinned by `node.labels.traefik-public.traefik-public-certificates == true`
+  - host-mode ports (`mode: host`) for 80/443 and extra TCP entrypoints
+  - ACME hardcoded: `certificatesresolvers.le.acme.caserver=https://acme-v02.api.letsencrypt.org/directory` + `tlschallenge=true`
+  - cert storage is the node-local named volume `traefik-public-certificates`
+  - dynamic config is bind-mounted from `/mnt/data/config/traefik/services.yml`
+  - global HTTPS middleware is env-driven via `TRAEFIK_HTTPS_MIDDLEWARES` (CrowdSec or empty)
+  - dashboard uses basic auth from `${USERNAME}` / `${HASHED_PASSWORD}`
+- [makefile](../makefile) deploys by running `git pull` then `docker stack deploy` **from the host shell**, with `swarm/.env` sourced.
+- `DOMAIN`, `EMAIL`, `LOCALDOMAIN`, `USERNAME`, `HASHED_PASSWORD` are **not** in `swarm/.env`; they come from [config/profile.d/99profile.sh](../config/profile.d/99profile.sh) (`DOMAIN=furyhawk.lol`, `LOCALDOMAIN=$(hostname).local`). Any non-interactive deploy/CI breaks unless the profile is loaded.
+- App stacks hardcode the current host IP `192.168.50.220` (Postgres host, `NEXTCLOUD_TRUSTED_PROXIES`, Prometheus Traefik target) — not portable to new nodes.
+- `LOCALDOMAIN` is a `.local` (mDNS) name; `.local` is reserved for mDNS and is poor for a routed dev domain.
+- [swarm/adguardhome.yml](../swarm/adguardhome.yml) runs DNS inside Swarm and expects a Traefik `dns` entrypoint that is commented out in core.yml. DNS must not depend on the Docker/Swarm edge it serves.
+- A Pi-hole already exists on the LAN at `192.168.50.155` (Traefik file route `pihole.furyhawk.lol` in [swarm/traefik/services.yml](../swarm/traefik/services.yml)); it is the natural place for local wildcard DNS.
+- Existing Proxmox hosts: proxmox00 `192.168.50.210`, proxmox01 `192.168.50.211`; LAN `192.168.50.0/24`; OPNsense firewall/router (DHCP can stay here); Proxmox server `cloudy.local` `192.168.50.220`.
+- [scripts/create-k8s-proxmox.sh](../scripts/create-k8s-proxmox.sh) is the existing precedent for Proxmox provisioning over SSH.
+- Ansible inventory/playbooks exist under [ansible/](../ansible).
+
+## Target architecture
+
+```
+LAN clients / dev laptops
+   │  DNS: *.dev.furyhawk.lol -> 192.168.50.241   (DHCP or manual)
+   ▼
+┌──────────────────────────── Proxmox node (e.g. proxmox00) ───────────────────────────┐
+│                                                                                      │
+│  Pi-hole LXC (unprivileged, no Docker)        LXC cloudy-dev-01 (unprivileged)      │
+│  existing .155 or new .240                     ┌──────────────────────────────────┐  │
+│  ┌──────────────────────────────┐              │ Docker CE + Swarm (1 manager)    │  │
+│  │ Pi-hole (dnsmasq)            │              │  Traefik  :80/:443 (host mode)   │  │
+│  │ address=/dev.furyhawk.lol/   │              │  core stack                      │  │
+│  │   192.168.50.241             │              │  apps / services / data stacks   │  │
+│  │ forward other zones upstream │              │  /mnt/data  (mp0 from Proxmox)   │  │
+│  └──────────────────────────────┘              └──────────────────────────────────┘  │
+│                                                              │                        │
+└──────────────────────────────────────────────────────────────┼────────────────────────┘
+                                                               │ Swarm overlay (optional)
+┌──────────────────────────── Proxmox node (e.g. proxmox01) ────┼────────────────────────┐
+│  LXC cloudy-prod-01 (manager + edge)   LXC cloudy-prod-02..N (workers)                 │
+│  separate Swarm per environment; same stack files, prod env file, prod DNS/TLS/secrets  │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Scale-out is horizontal: add an unprivileged LXC on another Proxmox node, run the same bootstrap, join it to the environment Swarm, and let Swarm schedule replicas. All stack definitions stay identical; only env files / inventory differ between dev and prod.
+
+## Decisions
+
+| Area | Decision | Rationale |
+| --- | --- | --- |
+| Orchestrator | Keep **Docker Swarm** (existing stack format) | core.yml and all stacks are Swarm-native; no migration to k8s needed for this goal. |
+| LXC type | **Unprivileged** Debian 12/13 LXC, `features: nesting=1,keyctl=1` | Docker/Swarm inside LXC needs nesting and keyctl; unprivileged avoids privileged-container risk. |
+| Dev layout | 2 LXCs on proxmox00: `pihole` (no Docker; reuse existing `.155` Pi-hole if standalone) + `cloudy-dev-01` (single-node Swarm manager + edge + apps) | Small footprint for local dev while preserving the multi-node design. DNS stays independent of Docker/Swarm. |
+| Prod layout | Dedicated Swarm on proxmox01: `cloudy-prod-01` (manager + edge) + worker LXC(s); optionally 3 managers for quorum | Separate blast radius, security posture and upgrade cadence; same repo/stacks promoted via env. |
+| Local domain | Owned domain subdomain: `dev.furyhawk.lol` (dev), `furyhawk.lol` (prod). No `.local` | Allows public-CA issuance via DNS-01 and matches prod naming; `.local` is mDNS and has TLS/interop issues. One `DOMAIN` per environment. |
+| DNS | **Pi-hole** (existing `192.168.50.155` or dedicated LXC) with dnsmasq wildcard `address=/dev.furyhawk.lol/<edge IP>`; OPNsense/Unbound or Technitium only as secondary/fallback | Pi-hole is already on the LAN at `.155`; one dnsmasq line covers apex + all subdomains, so zero DNS change per new service. Not inside Swarm. |
+| TLS dev | Let's Encrypt **DNS-01 wildcard** via DNS provider token (recommended when internet + API token available); fallback: local step-ca ACME | DNS-01 works even though dev A records point at private IPs. LE HTTP-01/TLS-ALPN cannot validate private-only names. |
+| TLS prod | LE DNS-01 wildcard (preferred) or HTTP-01/TLS-ALPN for public names; same resolver name `le` | One wildcard cert per env avoids per-host rate limits; existing router labels need no change. |
+| Cert storage | Bind mount `/mnt/data/traefik/acme.json` (0600) instead of named volume | Survives LXC rebuild, backed up with data; single writer per cluster. |
+| Storage | LXC rootfs on `local-lvm`/SSD; `/mnt/data` via Proxmox `mp0` (ZFS dataset for dev, CephFS/NFS for multi-node prod); keep `/var/lib/docker` local | Overlay2/data-root should not live on NFS; Proxmox-managed mount keeps app data outside the disposable rootfs. |
+| Config | Per-environment env files (`swarm/env/*.env`, gitignored values + `.example`), explicit vars, no shell-profile dependency | Same behavior from workstation, CI and LXC; secrets can be SOPS-encrypted or injected by CI. |
+| Deploy | Docker context over SSH (or CI job) + `stack deploy`; no `git pull` on target; pin images and add rolling update config | Reproducible deploys; target nodes stay cattle. |
+| IaC | OpenTofu (`bpg/proxmox`) for LXC provisioning + Ansible for container bootstrap/config + Makefile for stacks; script fallback `scripts/create-lxc-proxmox.sh` if Tofu is too heavy | Declarative, repeatable across Proxmox nodes and environments. |
+| Secrets | SOPS/age for env files; Docker secrets for prod credentials; never in git | Current `.env` has weak defaults; rotate them during migration. |
+
+## LXC layout (illustrative IPs/VMIDs; pick free ones)
+
+| VMID | Proxmox | Name | Role | vCPU / RAM / Disk | IP | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 240 | proxmox00 | `pihole` | DNS resolver (optional: reuse existing Pi-hole at `.155`) | 1 / 512M / 4G | 192.168.50.240 (or existing `.155`) | No Docker; systemd/standalone Pi-hole. If reusing `.155`, skip this LXC and only add the dnsmasq wildcard there |
+| 241 | proxmox00 | `cloudy-dev-01` | Swarm single manager, Traefik edge, all dev stacks | 4 / 12G / 64G | 192.168.50.241 | `mp0` `/mnt/data` |
+| 250 | proxmox01 | `cloudy-prod-01` | Prod Swarm manager + edge | 4 / 8G / 64G | 192.168.50.250 | `mp0` shared `/mnt/data` |
+| 251 | proxmox01 | `cloudy-prod-02` | Prod Swarm worker | 4 / 8G / 64G | 192.168.50.251 | Optional scale-out |
+| (optional) | proxmox00/01 | `cloudy-prod-03` | Prod third manager (quorum) | 2 / 4G / 32G | 192.168.50.252 | Only for HA quorum |
+
+### LXC config (template applied by IaC / `pct`)
+
+```yaml
+arch: amd64
+cores: 4
+memory: 12288
+swap: 0
+unprivileged: 1
+features: nesting=1,keyctl=1
+onboot: 1
+ostype: debian
+rootfs: local-lvm:vm-241-disk-0,size=64G
+mp0: /mnt/pve/nas/cloudy-dev,mp=/mnt/data,backup=0
+net0: name=eth0,bridge=vmbr0,ip=192.168.50.241/24,gw=192.168.50.1,type=veth
+nameserver: 192.168.50.240
+searchdomain: dev.furyhawk.lol
+```
+
+Notes:
+
+- Keep `/var/lib/docker` on the local rootfs (overlay2 on local-lvm). Do not put Docker `data-root` on NFS/CephFS.
+- `nesting=1` enables Docker; `keyctl=1` is required for Docker 20.10+/Swarm keyrings in unprivileged LXC.
+- Only if Docker/Swarm logs permission/AppArmor errors, add the minimum fallback (`lxc.cgroup2.devices.allow: a`, or `lxc.apparmor.profile: unconfined`) and record why. Do not make LXCs privileged.
+- `swap: 0` keeps memory behavior bounded; size `memory` to cover OS + service limits.
+- **Unprivileged UID mapping**: root in CT = host 100000, `PUID=1000` in CT = host 101000. On host storage, either `chown -R 101000:101000 <dataset>` or configure `lxc.idmap`; otherwise containers see ownership mismatches. Keep `PUID=1000` / `PGID=1000` in env.
+- `mp0 ... backup=0`: exclude bulk data from Proxmox CT backups; back it up with ZFS snapshots/sends or CephFS/NFS snapshots instead.
+- `onboot: 1`; enable Proxmox HA for edge/manager LXCs only if shared rootfs storage (Ceph) is available.
+
+### Proxmox host preparation (per Proxmox node)
+
+- Kernel modules on boot (`/etc/modules-load.d/cloudy.conf`): `overlay`, `br_netfilter`, `vxlan` (needed for multi-node Swarm overlay), `nf_conntrack`.
+- Sysctl (`/etc/sysctl.d/99-cloudy.conf`): `net.ipv4.ip_forward=1`, `net.bridge.bridge-nf-call-iptables=1`, `fs.inotify.max_user_instances=1024`, `fs.inotify.max_user_watches=524288` (shared kernel; many containers exhaust inotify).
+- Proxmox firewall: default deny inbound; allow SSH from admin subnet; allow 80/443 from LAN to the edge LXC only; allow Swarm ports between Swarm LXC IPs (TCP 2377, TCP/UDP 7946, UDP 4789); allow DNS 53 TCP/UDP from LAN to the Pi-hole IP (`.155` if reusing the existing Pi-hole, otherwise the new LXC).
+- Proxmox Backup Server schedule for LXC rootfs; snapshot/send or storage snapshots for `/mnt/data`; keep a pre-upgrade snapshot.
+- Shared Storage for multi-node prod: Proxmox CephFS (repo has [config/ceph](../config/ceph)) or NFS export mounted into every node at the same path `/mnt/data`.
+
+## Provisioning and bootstrap (IaC)
+
+1. **Provision LXCs** with OpenTofu + `bpg/proxmox` under `infra/proxmox/` (per-env tfvars, remote state outside repo). If avoiding OpenTofu, add `scripts/create-lxc-proxmox.sh` modeled on `create-k8s-proxmox.sh` (uses `pct` over SSH from the Proxmox host) with the same inputs.
+2. **Ansible bootstrap** (`ansible/playbooks/proxmox-lxc.yml`, roles `base`, `docker`, `swarm`, `data`, `traefik_config`, `dns`):
+   - base packages, timezone, `deploy` SSH user + sudo, key-only SSH, hostname/Search domain
+   - install Docker CE, write `/etc/docker/daemon.json` (bounded log driver, metrics), add deploy user to `docker` group
+   - `docker swarm init --advertise-addr <node-ip>` on the manager; join token saved/secret-managed; workers run `docker swarm join`
+   - label nodes: `docker node update --label-add traefik-public.traefik-public-certificates=true`, `edge=true`, plus `role=app`, `data=true` where relevant
+   - create overlay network `traefik-public` (`--attachable`, idempotent check before create)
+   - create `/mnt/data` layout and copy Traefik dynamic config / acme file with correct owner/mode
+3. **Inventory**: `ansible/inventory/dev.yml`, `ansible/inventory/prod.yml` with `ansible_host`, `swarm_role`, `swarm_labels`.
+4. **Make targets**: `infra-plan`, `infra-apply ENV=dev`, `bootstrap ENV=dev`, `deploy-core ENV=dev`, `deploy-* ENV=dev`.
+
+## DNS design
+
+- **Pi-hole** (reuse the existing Pi-hole at `192.168.50.155` if it is standalone; otherwise run it in a dedicated `pihole` LXC; never inside Swarm/edge):
+  - Pi-hole is dnsmasq underneath. Add a wildcard for the dev zone in a dnsmasq drop-in:
+    - v5: `/etc/dnsmasq.d/99-cloudy.conf`
+    - v6: `/etc/pihole/dnsmasq.d/99-cloudy.conf` with `misc.etc_dnsmasq_d = true` in `/etc/pihole/pihole.toml`, or add the line to `misc.dnsmasq_lines`
+    ```conf
+    address=/dev.furyhawk.lol/192.168.50.241
+    ```
+  - `address=/dev.furyhawk.lol/<edge IP>` answers the apex and every subdomain with that A record and never forwards the zone upstream. Add `local=/dev.furyhawk.lol/` if you want strict local-zone behavior, and verify AAAA returns NODATA (no upstream leak).
+  - The Local DNS Records UI does not reliably express wildcards; use the dnsmasq line and manage it via Ansible.
+  - Upstreams: Pi-hole forwards non-local queries to OPNsense or external resolvers; make sure OPNsense does not forward back to Pi-hole (loop). If OPNsense currently hands itself out as DNS, change DHCP option 6 for the dev LAN scope to the Pi-hole IP (or Pi-hole primary + OPNsense secondary).
+  - DHCP: either keep OPNsense DHCP (recommended; only change handed-out DNS) or enable Pi-hole DHCP after disabling OPNsense DHCP to avoid two DHCP servers. Configure Pi-hole conditional forwarding only if router-local hostnames are needed.
+  - Pi-hole filtering can break app telemetry/API domains; allowlist `dev.furyhawk.lol` and any required service domains when diagnosing. The Pi-hole Web UI is already routed at `pihole.furyhawk.lol` via [swarm/traefik/services.yml](../swarm/traefik/services.yml); protect it with admin auth/Authentik.
+  - Firewall/listen: allow 53 TCP/UDP from the LAN/VLAN only; avoid "Permit all origins" unless a Docker network truly needs it; never expose Pi-hole to WAN.
+- Secondary resolver (optional but recommended): OPNsense Unbound with the same wildcard, since DHCP can hand out two resolvers:
+  ```
+  local-zone: "dev.furyhawk.lol." redirect
+  local-data: "dev.furyhawk.lol. IN A 192.168.50.241"
+  ```
+  (`redirect` answers every name in the zone with the apex local-data; verify in OPNsense custom options UI.) Or a second Pi-hole; both resolvers must carry the identical wildcard or clients with failover will intermittently fail local names.
+- Never run the primary resolver inside the Swarm/edge LXC; if the existing `.155` Pi-hole lives on the old `cloudy.local` host being decommissioned, migrate it to its own LXC first.
+- Flat hostnames only (`app.dev.furyhawk.lol`); a single wildcard label does not cover `a.b.dev.furyhawk.lol`.
+- Retire `.local` for service hostnames (`LOCALDOMAIN=$(hostname).local` in `99profile.sh`). For dev, set `DOMAIN=dev.furyhawk.lol`; either map `LOCALDOMAIN` to the same value or remove the dual `DOMAIN`/`LOCALDOMAIN` router labels during cleanup (duplicate rules with different auth middleware are a security footgun — e.g. dozzle has `authentik-fwd` on DOMAIN and `admin-auth` on LOCALDOMAIN).
+
+## TLS design
+
+Keep router label `tls.certresolver=le` in all environments; change only resolver static config via env:
+
+### Dev — Option A (recommended): LE DNS-01 wildcard
+
+- Requires a DNS provider API token (e.g. Cloudflare `CF_DNS_API_TOKEN` secret in env/Swarm secret).
+- Traefik flags:
+  - `--certificatesresolvers.le.acme.caserver=https://acme-v02.api.letsencrypt.org/directory`
+  - `--certificatesresolvers.le.acme.dnschallenge=true`
+  - `--certificatesresolvers.le.acme.dnschallenge.provider=cloudflare`
+  - wildcard via `--certificatesresolvers.le.acme.domains=*.dev.furyhawk.lol` (or on-demand host certs; wildcard avoids rate limits)
+- Works with private A records; browsers trust it without installing a CA.
+- One wildcard cert per environment; avoid `tls: true` self-signed routers from the legacy local files.
+
+### Dev — Option B (offline / no DNS API token): local CA
+
+- Run step-ca in a small LXC (or alongside Pi-hole in a dedicated CA LXC, not in the edge) and point Traefik at its ACME directory:
+  - `--certificatesresolvers.le.acme.caserver=https://step-ca.lan:9000/acme/acme/directory`
+  - `--certificatesresolvers.le.acme.httpchallenge=true` (or `tlschallenge=true`; step-ca does not support ACME DNS-01)
+  - mount step-ca root CA into Traefik and set `SSL_CERT_FILE=/certs/root_ca.crt` (Go trust store), and
+  - distribute the CA root to dev machines (Ansible/MDM/keychain/trust store).
+- Do not set wildcard `acme.domains` here; per-host on-demand certs are issued for router `Host(...)` rules.
+
+Rules of thumb:
+
+- LE HTTP-01/TLS-ALPN-01 require the validation server to reach the name over the public internet — impossible for private-only dev names. Use DNS-01 or a local CA.
+- Make `core.yml` challenge flags env-selectable while preserving the current default (`tlschallenge=true`) for the existing host.
+- Store acme state at `/mnt/data/traefik/acme.json` (`0600`). One Traefik writer per cluster. For multi-edge prod, keep a single edge or pre-issue the wildcard cert (step-ca/cron) and serve it via file provider (`tls.stores.default.defaultCertificate`) — don't race ACME across nodes on shared storage.
+- Prod public names can use the same wildcard cert (`*.furyhawk.lol`); add `--certificatesresolvers.le.acme.domains=*.furyhawk.lol` in prod env if using DNS-01.
+
+## `swarm/core.yml` changes (surgical)
+
+1. **Pin image**: replace `traefik:latest` with a pinned `traefik:v3.x` (digest for prod); update via Renovate/PRs.
+2. **Env-drive ACME** while preserving current behavior:
+   ```yaml
+   - --certificatesresolvers.le.acme.email=${EMAIL?Variable not set}
+   - --certificatesresolvers.le.acme.caserver=${ACME_CASERVER:-https://acme-v02.api.letsencrypt.org/directory}
+   - --certificatesresolvers.le.acme.storage=/certificates/acme.json
+   - --certificatesresolvers.le.acme.tlschallenge=${ACME_TLSCHALLENGE:-true}
+   - --certificatesresolvers.le.acme.dnschallenge=${ACME_DNSCHALLENGE:-false}
+   - --certificatesresolvers.le.acme.dnschallenge.provider=${ACME_DNS_PROVIDER:-cloudflare}
+   ```
+   Add `ACME_DOMAINS` only if empty values are tolerated by Traefik; otherwise use a per-env file-provider TLS store or keep on-demand host certs. Verify flag behavior during implementation.
+   Add `CF_DNS_API_TOKEN` to Traefik environment when DNS challenge is enabled (source from Swarm secret in prod).
+3. **Cert persistence**: replace `traefik-public-certificates:/certificates` with `/mnt/data/traefik/acme.json:/certificates/acme.json` (file mounted rw, `0600`, owned by root inside CT). Keep the named volume path unused/removable.
+4. **Health + rollout**:
+   - add `--ping=true` and healthcheck `test: ["CMD", "/traefik", "healthcheck", "--ping"]`
+   - `deploy.restart_policy: { condition: any }`
+   - `deploy.update_config: { parallelism: 1, delay: 10s, order: stop-first, failure_action: rollback }` (stop-first because host-mode ports and single replica)
+   - `deploy.resources.limits` to bound Traefik within the LXC.
+5. **Middleware/auth**: keep `TRAEFIK_HTTPS_MIDDLEWARES` (dev empty; prod `crowdsec-bouncer@swarm`). Put `USERNAME` and `HASHED_PASSWORD` in the env file using single quotes so `$apr1$...` is not shell-expanded. For prod prefer Authentik forward-auth over basic auth.
+6. **Providers**: keep Swarm provider; on a pure-Swarm deployment drop the unused `--providers.docker*` flags (or leave for minimal diff). Keep `exposedbydefault=false` and the constraint label.
+7. **Host-mode ports**: keep host mode for real client IPs. Optionally trim unused entrypoints in dev (mail/MQTT/etc.) with an env-driven/minimal local stack; otherwise keep core.yml unchanged and restrict at the Proxmox firewall.
+8. **Dynamic config**: continue mounting `/mnt/data/config/traefik/services.yml`; manage it via Ansible instead of on-host `setup-*` `cp` targets.
+
+## Portability cleanup in other stacks
+
+- Replace hardcoded `192.168.50.220`:
+  - `swarm/services.yml`: `DATABASE__HOSTNAME` -> `${DATABASE__HOSTNAME}`
+  - `swarm/authentik.yml`: `AUTHENTIK_POSTGRESQL__HOST` -> env var
+  - `swarm/docmost.yml`: DB URL host -> env var
+  - `swarm/prometheus/prometheus.yml`: Traefik target -> `tasks.core_traefik:8082` (overlay) or `${TRAEFIK_METRICS_TARGET}`
+- `NEXTCLOUD_TRUSTED_PROXIES` -> `${TRUSTED_PROXIES}` from env (new edge IP / subnet).
+- Stateful data:
+  - Swarm named volumes are node-local; they do not replicate. For dev single node they work, but backups/restore must include them, or convert long-lived data (e.g. WeKan/FerretDB, Nextcloud) to bind mounts under `/mnt/data/...` for portability.
+  - Prefer running Postgres/Redis in a dedicated data LXC (or `data` stack pinned to `node.labels.data == true` with `/mnt/data` shared mount), and have apps reach it via overlay service DNS (`postgres:5432`) instead of a host IP when feasible.
+  - Never scale a stateful service with a local volume beyond one replica.
+
+## Environments, deploy and secrets
+
+- Env layout:
+  - `swarm/env/common.env.example` (shared, non-secret defaults)
+  - `swarm/env/dev.env.example` + `swarm/env/dev.env` (gitignored)
+  - `swarm/env/prod.env.example` + `swarm/env/prod.env` (gitignored; SOPS-encrypted variant optional)
+  - Must include explicit: `DOMAIN`, `LOCALDOMAIN` (until retired), `EMAIL`, `USERNAME`, `HASHED_PASSWORD`, `ACME_CASERVER`, `ACME_TLSCHALLENGE`, `ACME_DNSCHALLENGE`, `ACME_DNS_PROVIDER`, `CF_DNS_API_TOKEN` (if DNS-01), `TRAEFIK_HTTPS_MIDDLEWARES`, DB host/user/password, `PUID`/`PGID`, `TZ`, storage paths.
+  - `swarm/.env` remains as-is for the existing host until migration completes; update `swarm/.env.example` with new vars.
+- Makefile:
+  - `ENV ?= dev`; source `swarm/env/$(ENV).env`
+  - `DOCKER_CONTEXT ?= cloudy-$(ENV)`; use `docker --context $(DOCKER_CONTEXT) stack deploy ...` (create context once: `docker context create cloudy-dev --docker "host=ssh://deploy@192.168.50.241"`)
+  - remove `pull` prerequisite from deploy targets (or make it opt-in); stack files come from the checked-out commit / CI workspace
+  - add provisioning targets (`infra-apply`, `bootstrap`, `deploy-core`, `deploy-all`, `remove ENV=...`)
+- Config sync: Ansible copies Traefik dynamic config and `setup-*` files into `/mnt/data` over `mp0`; retire per-host `setup-*` make targets after Ansible takes over.
+- Secrets:
+  - SOPS+age (or Ansible Vault) for env files; CI secret store for provider tokens.
+  - Prod: move critical credentials to Docker secrets (`docker secret create` from CI); reference in stacks. At minimum keep env files `0600` and out of git.
+  - Rotate weak defaults currently in `.env.example` (`123456`, `change-me`, etc.) when creating new envs.
+- CI (optional but recommended): Forgejo/GitHub Action builds immutable image tags/digests, deploys dev automatically on main, waits for approval then `make deploy ENV=prod`. Never build on the LXC.
+
+## Scaling out and production rollout
+
+### Add a node (same environment Swarm)
+
+1. Provision an unprivileged LXC on another Proxmox node, same VLAN/L2, static IP, `nesting=1,keyctl=1`, `mp0` same shared storage (if stateful/workload needs it).
+2. Ansible bootstrap installs Docker + joins Swarm using the join token (secret-managed) and applies node labels.
+3. Allow Swarm traffic between LXC IPs on the Proxmox firewall: TCP 2377, TCP/UDP 7946, UDP 4789; ensure host has `vxlan`/`br_netfilter`/`ip_forward`.
+4. Stateless stacks scale automatically (`deploy.replicas > 1`, `update_config` start-first/rollback); Traefik discovers new tasks through the Swarm provider.
+
+Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.placement.constraints` accordingly.
+
+### Production on another Proxmox LXC node
+
+- Recommended: separate Swarm per environment (`cloudy-prod-*` on proxmox01) with its own `prod` env file, domain (`furyhawk.lol`), secrets and DNS/TLS. Avoid joining prod to the dev swarm: shared control plane means dev failures/secrets touch prod, and internet-facing services change the security posture.
+- Same IaC/Ansible/stacks; only inventory + env file change. Images built once in dev, promoted by immutable tag/digest; rollback = previous digest.
+- Public exposure checklist (if prod is internet-facing):
+  - Proxmox firewall default-deny; DNAT/forward only 80/443 (and intentional app TCP ports) to the prod edge LXC
+  - public DNS wildcard `*.furyhawk.lol` -> public IP (or DDNS); keep internal-only names on split-horizon DNS with DNS-01 cert
+  - enable CrowdSec (`TRAEFIK_HTTPS_MIDDLEWARES=crowdsec-bouncer@swarm`); adjust `swarm/crowdsec/whitelists.yaml` — the current RFC1918 whitelist is fine for LAN dev but would whitelist all LAN clients; for public prod whitelist only loopback/proxies
+  - enable Authentik forward auth on dashboards/admin apps; don't expose Traefik dashboard with basic auth only; `api.insecure` off
+  - restrict Docker socket exposure (socket-proxy for Traefik provider in prod if desired; never mount the socket into public app containers)
+  - HSTS/security headers middleware chain; TLS minimum 1.2/1.3
+  - PBS backups + offsite copy of `/mnt/data`; tested restore; Prometheus/Grafana/CrowdSec monitoring and alerts; cert-expiry alert
+- HA notes:
+  - Swarm Raft: one manager is fine for dev; for HA use 3 managers (odd quorum). Two managers tolerate zero failures.
+  - Single Traefik edge is a SPOF; local dev acceptable. For prod use Proxmox HA on the edge LXC (needs shared rootfs storage such as Ceph) or a second edge + L4/VIP; keep ACME state single-writer or switch to pre-issued wildcard cert via file provider.
+  - No HA without shared storage; ZFS on one node survives restarts, not node loss. Replicate with `zfs send`/syncoid or use CephFS/NFS.
+
+### Promotion workflow dev → prod
+
+1. Merge to main, CI builds image(s) with immutable tag/digest.
+2. Deploy to dev, verify.
+3. Promote the same tag/digest in prod env (`make deploy ENV=prod`) after approval.
+4. Config differences limited to `swarm/env/prod.env` (domain, TLS, tokens, DB host, replicas/limits, middleware).
+
+## Migration from current host (`cloudy.local` 192.168.50.220)
+
+- Build the new dev LXC alongside the old host (new IP `192.168.50.241`), no downtime during construction.
+- Inventory current host: `/mnt/data` paths, named volumes, `.env` secrets, Traefik `acme.json`, dynamic files; copy with `rsync -aHAX` or ZFS send; keep a backup before cutover.
+- If `192.168.50.220` is already an LXC: back it up (`vzdump`/PBS), restore and adjust config to the target pattern (nesting/keyctl, `mp0`, labels), or rebuild fresh and restore data — preferred is rebuild from IaC + restore data to validate reproducibility.
+- Cut DNS wildcard `*.dev.furyhawk.lol` to the new edge; verify; then decommission old host.
+- Fix in-flight references: `DATABASE__HOSTNAME`, `NEXTCLOUD_TRUSTED_PROXIES`, Prometheus target, `LOCALDOMAIN` routers, adguardhome stack (move DNS out of Swarm).
+- Rollback: DNS wildcard back to old IP; old host untouched until dev validation completes.
+
+## Implementation phases
+
+1. **Foundation**: Proxmox host prep (modules/sysctl/firewall/backups), OpenTofu (or script) creating `pihole` (unless reusing `.155`) + `cloudy-dev-01`, Ansible base/Docker/Swarm bootstrap, labels, `traefik-public` network.
+2. **DNS**: add the Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/192.168.50.241` (existing `.155` or new `pihole` LXC), wire DHCP option 6 to Pi-hole (OPNsense DHCP stays if preferred), verify from a LAN client; mirror the wildcard on a secondary resolver if used.
+3. **TLS**: obtain DNS provider API token (or deploy step-ca), choose challenge, prepare `/mnt/data/traefik/acme.json` (`0600`).
+4. **Parameterize stack**: env files, `core.yml` ACME/image/health/update/acme-mount changes, makefile contexts/ENV, remove profile dependency.
+5. **Deploy dev**: deploy `core`, then existing stacks; fix hardcoded IPs; migrate data; validate end-to-end.
+6. **Production**: create `cloudy-prod-01` (+ worker) on proxmox01 with same IaC; prod env; public DNS/TLS; firewall/CrowdSec/Authentik/backups/monitoring; rehearse promotion + rollback.
+7. **Scale + ops**: add worker join runbook, HA options, monitoring/alerts, restore test, docs (`README.md`, `AGENTS.md`), retire legacy host/profile vars and `adguardhome.yml`/`local_*` Traefik files.
+
+## Files to add/change
+
+| File | Action | Details |
+| --- | --- | --- |
+| `infra/proxmox/*` | **New** | OpenTofu `bpg/proxmox` LXC resources, per-env tfvars (or `scripts/create-lxc-proxmox.sh` fallback) |
+| `ansible/playbooks/proxmox-lxc.yml`, `ansible/roles/{base,docker,swarm,data,traefik_config,pihole}/` | **New** | Bootstrap, Swarm init/join, labels, mounts, config copy, Pi-hole DNS drop-in |
+| `ansible/roles/pihole/templates/99-cloudy.conf.j2` | **New** | Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/{{ edge_ip }}` (applied to `.155` or the `pihole` LXC) |
+| `ansible/inventory/dev.yml`, `ansible/inventory/prod.yml` | **New** | Node inventory with roles/labels |
+| `swarm/core.yml` | **Modify** | Env-driven ACME flags, pinned image, acme bind mount, healthcheck, update_config, resource limits |
+| `swarm/env/common.env.example`, `dev.env.example`, `prod.env.example` | **New** | Explicit env layout; no dependency on `99profile.sh` |
+| `swarm/.env.example` | **Modify** | Document new vars (`ACME_*`, `CF_DNS_API_TOKEN`, `DOMAIN`, `EMAIL`, auth) |
+| `swarm/services.yml`, `authentik.yml`, `docmost.yml`, `prometheus/prometheus.yml` | **Modify** | Remove hardcoded `192.168.50.220`; env-driven DB/proxy/targets |
+| `makefile` | **Modify** | `ENV ?= dev`, Docker context / remote deploy, provisioning targets, no `git pull` on deploy |
+| `README.md`, `AGENTS.md` | **Modify** | LXC topology, DNS/TLS, deploy/runbook notes |
+| `swarm/adguardhome.yml`, `swarm/traefik/local_services.yml`, `local_dynamic.yml`, `config/profile.d/99profile.sh` | **Retire/replace** | DNS out of Swarm; unified domain; deploy vars moved to env files |
+| `plan/plan-proxmox-lxc.prompt.md` | **New** | This plan |
+
+## Verification
+
+- LXC/config: `pct config <vmid>`, inside CT `systemd-detect-virt` -> `lxc`, `docker info`, `docker node ls`, `docker service ls`.
+- DNS: `dig +short app.dev.furyhawk.lol @192.168.50.155` (or the new Pi-hole IP), `dig +short dev.furyhawk.lol @192.168.50.155`, `dig AAAA app.dev.furyhawk.lol @192.168.50.155` (NODATA), `dig @192.168.50.155 example.com` (forwarding), `pihole status`, check `pihole-FTL`/dnsmasq logs for config errors, and confirm the DHCP client resolver.
+- TLS: `curl -skvI https://dashboard.dev.furyhawk.lol` (no `-k` once trusted), `openssl s_client -connect ... | openssl x509 -noout -issuer -dates`, verify renewal uses existing `acme.json` after restart.
+- Config: `set -a; . swarm/env/dev.env; set +a; docker compose -f swarm/core.yml config` (review interpolation; Swarm-only keys warn in compose, that's expected).
+- Rollout: `docker service ps core_traefik --no-trunc`, `docker service logs --since 10m core_traefik`; redeploy after image/flag change; confirm start-first/rollback on an app service.
+- End-to-end: port existing `scripts/test.sh` assertions to the dev domain; hit each stack hostname; verify auth middleware and HTTP->HTTPS redirect.
+- Restore/rebuild: destroy and recreate dev LXC from IaC, restore `/mnt/data` + acme.json, deploy stack, verify no certificate re-issuance and data intact.
+- Scale: add a worker LXC, `docker node ls`, scale a stateless service to 2 replicas, confirm Traefik load-balances (logs / access logs).
+- Prod: verify internet vs LAN DNS behavior, cert trust, external port scan shows only intended ports, CrowdSec active, backup restore tested, alerts firing.
+
+## Risks and operational notes
+
+- LXC + Docker Swarm quirks: host kernel modules/sysctls are shared with Proxmox; missing `vxlan`/`br_netfilter`/inotify limits break multi-node overlay. Keep an LXC→VM fallback if kernel isolation is ever needed.
+- Unprivileged UID mapping (`100000+uid`) trips up bind mounts; document and verify ownership for `/mnt/data`.
+- Swarm volumes are node-local; multi-node portability requires shared storage or external stateful LXC.
+- DNS is a single point of failure unless paired (OPNsense Unbound or second Pi-hole with the same wildcard); keep it out of Docker. Pi-hole wildcard support is a dnsmasq line, not a UI field; Pi-hole v6 moved/broke old custom dnsmasq directory behavior (`misc.etc_dnsmasq_d` / `misc.dnsmasq_lines`), and Pi-hole DNS blocklists can block app dependencies — allowlist as needed.
+- ACME: wildcard requires DNS-01; LE HTTP-01/TLS-ALPN cannot validate private names; rate limits favor one wildcard cert per env; single-writer `acme.json`.
+- Docker socket is root-equivalent; treat Traefik host access accordingly and avoid exposing it in prod.
+- Secrets currently live in env/profile with weak example defaults; rotate during migration and keep prod secrets out of git.
+
+## Open questions (defaults chosen unless you say otherwise)
+
+- DNS runtime: Pi-hole (default) — reuse existing `.155` if standalone, or a new dedicated `pihole` LXC; OPNsense Unbound only as secondary/fallback (Pi-hole replaces OPNsense as the primary LAN resolver).
+- Dev TLS: LE DNS-01 wildcard with Cloudflare token (default if available) vs local step-ca.
+- Prod domain: `furyhawk.lol` (default) vs a dedicated `prod.furyhawk.lol`.
+- Prod cluster: separate Swarm (default) vs joining prod LXC to the existing Swarm with `env` labels.
+- Shared storage: CephFS (default if Proxmox Ceph exists) vs NFS export.
+- Current `192.168.50.220` host: already an LXC (backup/restore path) vs VM/bare metal (fresh rebuild + data copy).
