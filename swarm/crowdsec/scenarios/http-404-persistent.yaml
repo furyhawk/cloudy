@@ -1,0 +1,40 @@
+# Local CrowdSec scenario: ban IPs that persistently request missing (404) routes.
+#
+# Deployed to /mnt/data/crowdsec/scenarios/http-404-persistent.yaml by
+# `make setup-crowdsec` and bind-mounted read-only into the crowdsec container
+# at /etc/crowdsec/scenarios/http-404-persistent.yaml.
+#
+# Flow: Traefik access log -> crowdsec (docker acquisition) -> matching event ->
+# leaked capacity exceeded -> decision -> traefik-bouncer returns 403.
+#
+# Unlike the stock crowdsecurity/http-probing scenario (which requires distinct
+# paths), this counts every non-static 404 per source IP, so hammering a single
+# missing route also triggers a ban. Static assets are excluded to avoid banning
+# normal browsers over missing images/favicons.
+#
+# Tunables:
+# - capacity/leakspeed: 10 non-static 404s within roughly 5 minutes (leaks 1 per 30s).
+# - blackhole: 4h matches the local profile ban duration.
+# Changes take effect after the crowdsec service restarts (`make deploy-crowdsec`).
+type: leaky
+format: 2.0
+name: local/http-404-persistent
+description: "Ban IPs persistently requesting missing (404) routes"
+filter: |
+  evt.Meta.log_type in ["http_access-log", "http_error-log"] &&
+  evt.Meta.service == "http" &&
+  evt.Meta.http_status == "404" &&
+  evt.Parsed.static_ressource == "false"
+groupby: "evt.Meta.source_ip"
+capacity: 10
+leakspeed: "30s"
+blackhole: 4h
+labels:
+  remediation: true
+  classification:
+    - attack.T1595
+  behavior: "http:scan"
+  label: "Persistent 404 requests"
+  spoofable: 0
+  service: http
+  confidence: 1

@@ -59,6 +59,7 @@ setup-crowdsec:
 	cmp -s ./swarm/crowdsec/whitelists.yaml /mnt/data/crowdsec/whitelists.yaml 2>/dev/null || cp ./swarm/crowdsec/whitelists.yaml /mnt/data/crowdsec/whitelists.yaml ;\
 	cmp -s ./swarm/crowdsec/profiles.yaml /mnt/data/crowdsec/profiles.yaml 2>/dev/null || cp ./swarm/crowdsec/profiles.yaml /mnt/data/crowdsec/profiles.yaml ;\
 	cmp -s ./swarm/crowdsec/scenarios/http-ai-crawler.yaml /mnt/data/crowdsec/scenarios/http-ai-crawler.yaml 2>/dev/null || cp ./swarm/crowdsec/scenarios/http-ai-crawler.yaml /mnt/data/crowdsec/scenarios/http-ai-crawler.yaml ;\
+	cmp -s ./swarm/crowdsec/scenarios/http-404-persistent.yaml /mnt/data/crowdsec/scenarios/http-404-persistent.yaml 2>/dev/null || cp ./swarm/crowdsec/scenarios/http-404-persistent.yaml /mnt/data/crowdsec/scenarios/http-404-persistent.yaml ;\
 	}
 
 deploy-crowdsec: pull setup-crowdsec
