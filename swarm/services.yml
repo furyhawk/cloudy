@@ -137,6 +137,8 @@ services:
       - RUSTFS_SECRET_KEY=${POSTGRES_PASSWORD}
       - RUSTFS_OBS_LOGGER_LEVEL=info
       - RUSTFS_UNSAFE_BYPASS_DISK_CHECK=${RUSTFS_UNSAFE_BYPASS_DISK_CHECK:-true}
+      - RUSTFS_SCANNER_SPEED=slow
+      - RUSTFS_OBS_LOGGER_LEVEL=warn
       # - RUSTFS_TLS_PATH=/opt/tls
       # - RUSTFS_OBS_ENDPOINT=http://otel-collector:4318
     volumes:
