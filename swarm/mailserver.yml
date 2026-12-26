@@ -1,22 +1,55 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 services:
   mail:
-    image: mailserver/docker-mailserver:latest
+    image: mailserver/docker-mailserver:18.1.0
     env_file: /mnt/data/docker-mailserver/docker-mailserver.env
     hostname: mail
+    environment:
+      # Optional outbound relay workaround for Gmail; set MAIL_RELAY_* in swarm/env/*.env
+      - DEFAULT_RELAY_HOST=${MAIL_RELAY_HOST:-}
+      - RELAY_USER=${MAIL_RELAY_USER:-}
+      - RELAY_PASSWORD=${MAIL_RELAY_PASSWORD:-}
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
-      - mail_data:/var/mail
-      - mail_state:/var/mail-state
-      - mail_logs:/var/log/mail
-      - mail_config:/tmp/docker-mailserver
-      - /mnt/data/docker-mailserver/ssl:/tmp/docker-mailserver/ssl:ro
+      - /mnt/data/docker-mailserver/maildata:/var/mail
+      - /mnt/data/docker-mailserver/mailstate:/var/mail-state
+      - /mnt/data/docker-mailserver/config:/tmp/docker-mailserver
+      - /mnt/data/docker-mailserver/maillogs:/var/log/mail
+      - /mnt/data/traefik/acme.json:/etc/letsencrypt/acme.json:ro
     networks:
       - internal
       - traefik-public
     deploy:
+      <<: *swarm-update
+      replicas: 1
+      restart_policy:
+        condition: any
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+        reservations:
+          memory: 512M
       placement:
         constraints:
-          - node.role == manager
+          - node.labels.data == true
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -65,9 +98,3 @@ networks:
     ipam:
       config:
         - subnet: 172.16.2.0/24
-
-volumes:
-  mail_data: {}
-  mail_state: {}
-  mail_logs: {}
-  mail_config: {}

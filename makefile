@@ -58,6 +58,7 @@ docker_run = $(if $(SWARM_HOST),ssh $(SWARM_HOST) 'docker $(1)',docker $(DOCKER_
 	deploy-portainer deploy-swarmpit deploy-services deploy-authentik remove-authentik \
 	deploy-apps setup-secondary deploy-secondary deploy-adguardhome deploy-emqx deploy-ghost \
 	deploy-librechat deploy-mailserver deploy-openwebui deploy-thelounge deploy-searxng \
+	setup-mailserver \
 	deploy-docmost deploy-outline deploy-wekan deploy-semaphore deploy-seafile deploy-nextcloud \
 	deploy-jellyfin deploy-esphome setup-homeassistant deploy-homeassistant deploy-gitea \
 	setup-grafana deploy-grafana setup-prometheus deploy-prometheus deploy-monitoring \
@@ -212,8 +213,18 @@ deploy-ghost: deploy-stack
 deploy-librechat: STACK := librechat
 deploy-librechat: deploy-stack
 
+setup-mailserver:
+	{ \
+	echo "Setting up mailserver data directories on host..." ;\
+	if [ -n "$(SWARM_HOST)" ]; then \
+		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/docker-mailserver/maildata /mnt/data/docker-mailserver/mailstate /mnt/data/docker-mailserver/config /mnt/data/docker-mailserver/maillogs' ;\
+	else \
+		mkdir -p /mnt/data/docker-mailserver/maildata /mnt/data/docker-mailserver/mailstate /mnt/data/docker-mailserver/config /mnt/data/docker-mailserver/maillogs ;\
+	fi ;\
+	}
+
 deploy-mailserver: STACK := mailserver
-deploy-mailserver: deploy-stack
+deploy-mailserver: setup-mailserver deploy-stack
 
 deploy-openwebui: STACK := openwebui
 deploy-openwebui: deploy-stack

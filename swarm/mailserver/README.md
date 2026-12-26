@@ -6,23 +6,27 @@ This stack uses Docker Mailserver and can reuse the certificate issued by Traefi
 
 Edit [swarm/mailserver/docker-mailserver.env](swarm/mailserver/docker-mailserver.env):
 
-- OVERRIDE_HOSTNAME: mail host FQDN (example: mail.example.com)
-- OVERRIDE_DOMAINNAME: root mail domain (example: example.com)
-- POSTMASTER_ADDRESS: postmaster mailbox
+- OVERRIDE_HOSTNAME: mail host FQDN (`mail.furyhawk.lol`)
+- POSTMASTER_ADDRESS: postmaster mailbox (`postmaster@furyhawk.lol`)
+- SSL_TYPE: `letsencrypt` (reads Traefik's `acme.json`; no manual certificate files)
 
-## 2) Sync Traefik cert for mailserver
+### Outbound relay workaround (when Gmail rejects direct SMTP)
 
-Traefik stores certificates in `/mnt/data/config/traefik/acme.json`.
-Mailserver needs cert files (`fullchain.pem` and `privkey.pem`).
+If direct delivery is rejected (for example Gmail requiring PTR/reputation or a blocked port 25), relay all outbound mail through an authenticated SMTP provider.
 
-Run:
+Set these variables in `swarm/env/prod.env` (and `dev.env` for dev):
 
-`./scripts/mailserver-sync-traefik-cert.sh /mnt/data/config/traefik/acme.json mail.example.com`
+- `MAIL_RELAY_HOST`: the relay host in brackets, e.g. `[smtp.provider.com]:587` (brackets tell Postfix not to MX-lookup the relay).
+- `MAIL_RELAY_USER`: the relay account username.
+- `MAIL_RELAY_PASSWORD`: the relay account password.
 
-This writes:
+[swarm/mailserver.yml](../mailserver.yml) maps them to Docker Mailserver's `DEFAULT_RELAY_HOST`, `RELAY_USER`, and `RELAY_PASSWORD` environment variables. Port 587 uses STARTTLS; if the provider requires implicit TLS on port 465, set `MAIL_RELAY_HOST='[smtp.provider.com]:465'` and add `smtp/unix/smtp_tls_wrappermode=yes` to `/mnt/data/docker-mailserver/config/postfix-master.cf`.
 
-- `/mnt/data/docker-mailserver/ssl/fullchain.pem`
-- `/mnt/data/docker-mailserver/ssl/privkey.pem`
+Also add the provider's SPF `include:` to the domain SPF TXT record and any provider DKIM records to Namecheap. Verify delivery with `docker exec <mailserver_mail_container> postqueue -p` and `docker service logs mailserver_mail`. If you instead want direct delivery, request a PTR record for the WAN IP pointing at `mail.furyhawk.lol` from the ISP and publish SPF, DKIM, and DMARC.
+
+## 2) TLS certificates (Traefik ACME store)
+
+Docker Mailserver reads Traefik's ACME store directly (`SSL_TYPE=letsencrypt`). Traefik stores certificates in `/mnt/data/traefik/acme.json`; [swarm/mailserver.yml](../mailserver.yml) mounts it read-only at `/etc/letsencrypt/acme.json`. Docker Mailserver extracts the `mail.furyhawk.lol` certificate and reloads Postfix/Dovecot when the store changes. No manual cert-sync script or `/mnt/data/docker-mailserver/ssl` files are required.
 
 ## 3) DNS records (required)
 
@@ -51,9 +55,9 @@ Mail ports are exposed by [swarm/core.yml](swarm/core.yml) and routed to [swarm/
 
 ## 6) Create mailbox accounts
 
-`docker exec -it $(docker ps --filter name=mailserver_mail --format '{{.ID}}' | head -n 1) setup email add user@example.com 'StrongPasswordHere'`
+`docker exec -it $(docker ps --filter name=mailserver_mail --format '{{.ID}}' | head -n 1) setup email add user@furyhawk.lol 'StrongPasswordHere'`
 
-`docker exec -it $(docker ps --filter name=mailserver_mail --format '{{.ID}}' | head -n 1) setup alias add postmaster@example.com user@example.com`
+`docker exec -it $(docker ps --filter name=mailserver_mail --format '{{.ID}}' | head -n 1) setup alias add postmaster@furyhawk.lol user@furyhawk.lol`
 
 ## 7) Verify
 
@@ -63,8 +67,7 @@ Mail ports are exposed by [swarm/core.yml](swarm/core.yml) and routed to [swarm/
 ## Repository-wide `/var/data` migration plan
 
 Target: replace the active bind-mount base path `/var/data` with `/mnt/data`.
-Docker named volumes, including the mailserver's `mail_data`, `mail_state`,
-`mail_logs`, and `mail_config`, are not part of this migration.
+Mailserver uses `/mnt/data/docker-mailserver/` bind mounts and is part of this path convention.
 
 ### 1) Prepare and inventory
 
@@ -123,7 +126,6 @@ In one change, replace active `/var/data` references with `/mnt/data` in:
 
 - Swarm stack files under `swarm/`
 - Host setup recipes in `makefile`
-- `scripts/mailserver-sync-traefik-cert.sh`
 - Operational comments and documentation
 
 Do not change `archive/`. Recheck the result with:
@@ -133,8 +135,8 @@ rg -n --glob '!archive/**' '/var/data' .
 ```
 
 Update any external automation and node bootstrap scripts that write to the
-same host directory. Environment files, Traefik `acme.json`, mailserver
-certificates, database data, and read-only configuration files must all point
+same host directory. Environment files, Traefik `acme.json`, mailserver data/config,
+database data, and read-only configuration files must all point
 to the equivalent path below `/mnt/data`.
 
 Before deployment, render every changed Compose/Swarm file that can be rendered
@@ -153,7 +155,7 @@ docker compose -f compose.yml config
    stopping all affected services avoids mixed-path writes.
 3. Stop any process that can change a copied file during the final copy. In
    particular, quiesce any external process that writes the Traefik
-   `acme.json` path used by the certificate sync script.
+   `acme.json` path used by Traefik.
 4. Perform the final metadata-preserving copy on every applicable node:
 
    ```bash
@@ -173,14 +175,7 @@ docker compose -f compose.yml config
    No output should be expected.
 5. Deploy the updated stacks from a manager. The stack `env_file` paths,
    including the mailserver environment file, are resolved during deployment.
-6. Resync the mailserver certificate from its new source/destination paths:
-
-   ```bash
-   ./scripts/mailserver-sync-traefik-cert.sh \
-     /mnt/data/config/traefik/acme.json mail.example.com
-   ```
-
-7. Confirm services converge with `docker service ps <service> --no-trunc`
+6. Confirm services converge with `docker service ps <service> --no-trunc`
    and inspect each changed service with `docker service inspect`.
 
 ### 4) Verify
