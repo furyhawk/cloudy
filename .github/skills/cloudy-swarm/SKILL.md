@@ -11,6 +11,7 @@ This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.1
 
 - SSH into the Swarm host: `ssh cloudy.local`
 - SSH into the Proxmox host: `ssh root@dc10.lan` (`dc10`, `192.168.50.211`)
+- SSH into the Pi-hole DNS host: `ssh user@pi.local` (`192.168.50.155`; key auth works, and `user` has passwordless sudo).
 - Repository checkout on the host: `~/cloudy`
 - Stack interpolation environment: `~/cloudy/swarm/.env`
 - Host `/var/lib/docker` requires root, so use throwaway containers to read volumes and databases.
@@ -43,6 +44,27 @@ PVE_HOST=root@dc10.lan ./scripts/create-lxc-proxmox.sh --dev
 ```
 
 The script defaults to `DISK_STORAGE=ceph_pool`; `/mnt/data` expects a mounted CephFS under `/mnt/pve/...` (register CephFS as a Proxmox storage first, or override `DATA_PATH`).
+
+## Pi-hole DNS host
+
+- `pi.local` is `192.168.50.155` (hostname `pi`), Debian 13 trixie, Pi-hole v6 (Core v6.7, Web v6.6.2, FTL v6.9.1); standalone, not in Swarm. Its UI is routed at `pihole.furyhawk.lol` via `swarm/traefik/services.yml`.
+- Current v6 config (`/etc/pihole/pihole.toml`, needs `sudo` to read): `listeningMode = "LOCAL"`, `etc_dnsmasq_d = false`, `dnsmasq_lines = []`. `/etc/pihole/dnsmasq.d` does not exist and `/etc/dnsmasq.d` is empty, so the dev wildcard is not configured yet (`app.dev.furyhawk.lol` returns empty; `dev.furyhawk.lol` forwards upstream).
+- The dev wildcard (`address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/`) is managed by `ansible/Playbooks/pihole.yml` using `ansible/inventory/dev.yml` (`dns` group, `pihole_edge_ip: 192.168.50.241`).
+- Drop-in path is version-dependent: Pi-hole v6 `/etc/pihole/dnsmasq.d/99-cloudy.conf` (requires `misc.etc_dnsmasq_d = true` or `misc.dnsmasq_lines` in `/etc/pihole/pihole.toml`), older `/etc/dnsmasq.d/99-cloudy.conf`. Restart `pihole-FTL` after edits.
+- `ansible/inventory/dev.yml` pins `pihole_dnsmasq_conf_path: /etc/dnsmasq.d/99-cloudy.conf`, which overrides the playbook's Pi-hole v6 auto-detection — `make pihole ENV=dev` currently writes the older path even though this host is v6, and `etc_dnsmasq_d = false` would ignore it anyway. Before running it, point the inventory var at `/etc/pihole/dnsmasq.d/99-cloudy.conf`, set `etc_dnsmasq_d = true` in `pihole.toml` (or add the line to `dnsmasq_lines`), then restart `pihole-FTL`.
+- `pihole status` / `pihole -v` warn that `pihole.toml` is unreadable without `sudo`; use `sudo pihole ...` for full output.
+
+Pi-hole probes:
+
+```bash
+ssh user@pi.local 'pihole status && pihole -v'
+ssh user@pi.local 'sudo grep -nE "etc_dnsmasq_d|dnsmasq_lines|listeningMode" /etc/pihole/pihole.toml'
+ssh user@pi.local 'sudo ls -la /etc/pihole/dnsmasq.d /etc/dnsmasq.d 2>/dev/null'
+dig +short app.dev.furyhawk.lol @192.168.50.155
+dig +short dev.furyhawk.lol @192.168.50.155
+dig AAAA app.dev.furyhawk.lol @192.168.50.155
+dig @192.168.50.155 example.com
+```
 
 ## Deploying a changed stack file
 
