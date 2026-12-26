@@ -102,6 +102,7 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 - **Swarm VIP/IPVS is not available inside unprivileged Proxmox LXCs** (`operation not permitted` when Docker creates IPVS services). Use `tasks.<service>` DNS names for container-to-container connections instead of single-label service names (for example `DATABASE__HOSTNAME=tasks.postgres_db` in `swarm/env/prod.env`, `tasks.nextcloud_db`/`tasks.nextcloud_redis`, `tasks.docmost_redis`, `tasks.openwebui_chromadb`/`tasks.openwebui_ollama`). The services must share an overlay network for `tasks.*` DNS to resolve.
 - Remove search domains from the LXCs (`pct set <vmid> --delete searchdomain`): combined with public `*.furyhawk.lol` wildcard DNS, a search domain hijacks single-label lookups to the public IP.
 - Cutover record/rollback details and prod runbooks are in [.github/skills/cloudy-swarm/SKILL.md](.github/skills/cloudy-swarm/SKILL.md).
+- See [plan/production-migration-after-action-report.md](plan/production-migration-after-action-report.md) for the after-action report and maintenance guide.
 
 The legacy `make deploy-<stack>` targets still use `swarm/.env` and the local Docker CLI; use `deploy-core` / `deploy-stack` with `ENV` and `DOCKER_CONTEXT` for the new LXC hosts.
 
