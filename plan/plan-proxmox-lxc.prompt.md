@@ -205,14 +205,14 @@ Rules of thumb:
    `NAMECHEAP_API_USER`, `NAMECHEAP_API_KEY`, and `NAMECHEAP_SANDBOX` are passed to Traefik environment (source the key from a Swarm secret in prod).
 3. **Cert persistence**: replace `traefik-public-certificates:/certificates` with `/mnt/data/traefik/acme.json:/certificates/acme.json` (file mounted rw, `0600`, owned by root inside CT). Keep the named volume path unused/removable.
 4. **Health + rollout**:
-   - add `--ping=true` and healthcheck `test: ["CMD", "/traefik", "healthcheck", "--ping"]`
+   - add `--ping=true` and healthcheck `test: ["CMD", "/usr/local/bin/traefik", "healthcheck", "--ping"]` (the binary moved from `/traefik` to `/usr/local/bin/traefik`; `/traefik` fails the healthcheck with `stat /traefik: no such file or directory` and Swarm rolls the update back)
    - `deploy.restart_policy: { condition: any }`
    - `deploy.update_config: { parallelism: 1, delay: 10s, order: stop-first, failure_action: rollback }` (stop-first because host-mode ports and single replica)
    - `deploy.resources.limits` to bound Traefik within the LXC.
 5. **Middleware/auth**: keep `TRAEFIK_HTTPS_MIDDLEWARES` (dev empty; prod `crowdsec-bouncer@swarm`). Put `USERNAME` and `HASHED_PASSWORD` in the env file using single quotes so `$apr1$...` is not shell-expanded. For prod prefer Authentik forward-auth over basic auth.
 6. **Providers**: keep Swarm provider; on a pure-Swarm deployment drop the unused `--providers.docker*` flags (or leave for minimal diff). Keep `exposedbydefault=false` and the constraint label.
 7. **Host-mode ports**: keep host mode for real client IPs. Optionally trim unused entrypoints in dev (mail/MQTT/etc.) with an env-driven/minimal local stack; otherwise keep core.yml unchanged and restrict at the Proxmox firewall.
-8. **Dynamic config**: continue mounting `/mnt/data/config/traefik/services.yml`; manage it via Ansible instead of on-host `setup-*` `cp` targets.
+8. **Dynamic config**: mount `/mnt/data/config/traefik/services.yml`; manage it via Ansible (`traefik_dynamic_config_file`). The dev edge uses `swarm/traefik/dev_services.yml` (empty) instead of `services.yml`: every file router with `certResolver: le` triggers a Namecheap DNS-01 challenge at Traefik startup, and firing ~20 prod hostnames at once hit `Too many requests` / whole-zone `setHosts` races (lego `405`). Keep prod routers on the prod edge only, or pre-issue a wildcard cert.
 
 ## Portability cleanup in other stacks
 
@@ -297,7 +297,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 2. **DNS**: add the Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/192.168.50.241`, wire DHCP option 6 to Pi-hole (OPNsense DHCP stays if preferred), verify from a LAN client, and mirror the wildcard on a secondary resolver. Done: wildcard on `.155` (`pi.local`) and on the new secondary `.240` (`pihole2`, LXC 240, Pi-hole v6) via `make pihole ENV=dev`, both with `misc.etc_dnsmasq_d = true` and `/etc/dnsmasq.d/99-cloudy.conf`; verified apex, subdomain and deep names → `.241`, AAAA NODATA, upstream forwarding intact from both. Remaining: OPNsense DHCP option 6 lists `.155` + `1.1.1.1` — replace `1.1.1.1` with `.240` in the OPNsense UI (no API/SSH access available) and renew client leases.
 3. **TLS**: obtain DNS provider API token (or deploy step-ca), choose challenge, prepare `/mnt/data/traefik/acme.json` (`0600`).
 4. **Parameterize stack**: env files, `core.yml` ACME/image/health/update/acme-mount changes, makefile contexts/ENV, remove profile dependency.
-5. **Deploy dev**: deploy `core`, then existing stacks; fix hardcoded IPs; migrate data; validate end-to-end.
+5. **Deploy dev**: deploy `core`, then existing stacks; fix hardcoded IPs; migrate data; validate end-to-end. Done so far: `core` deployed on `cloudy-dev-01` — `core_traefik` 1/1 healthy, LE DNS-01 cert for `dashboard.dev.furyhawk.lol` in `/mnt/data/traefik/acme.json` (pruned to the dev cert only), `https://dashboard.dev.furyhawk.lol` → 401 basic auth, `http://` → 301. Required freeing port 25 (Debian LXC template runs Postfix; now disabled in bootstrap), removing the bootstrap-created `traefik-public` network (the core stack creates it), and fixing the healthcheck path.
 6. **Production**: create `cloudy-prod-01` (+ worker) on proxmox01 with same IaC; prod env; public DNS/TLS; firewall/CrowdSec/Authentik/backups/monitoring; rehearse promotion + rollback.
 7. **Scale + ops**: add worker join runbook, HA options, monitoring/alerts, restore test, docs (`README.md`, `AGENTS.md`), retire legacy host/profile vars and `adguardhome.yml`/`local_*` Traefik files.
 
@@ -306,11 +306,12 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 | File | Action | Details |
 | --- | --- | --- |
 | `scripts/create-lxc-proxmox.sh` | **New (done)** | Idempotent `pct` provisioner with profiles `pihole`, `dev`, `dev-worker`, `prod-manager`, `prod-worker`; Ceph defaults (`ceph_pool` RBD rootfs, `/mnt/pve/cephfs/cloudy-<env>` data mount) with a CephFS-mount guard; OpenTofu `bpg/proxmox` remains an optional future replacement |
-| `ansible/Playbooks/proxmox-lxc.yml` | **New (done)** | Bootstrap, Docker install, Swarm init/join, labels, mounts, config copy |
+| `ansible/Playbooks/proxmox-lxc.yml` | **New (done)** | Bootstrap, Docker install, Swarm init/join, labels, mounts, config copy (`traefik_dynamic_config_file`), disables LXC-template Postfix; `traefik-public` is created by the core stack |
 | `ansible/Playbooks/pihole.yml`, `ansible/Playbooks/templates/99-cloudy.conf.j2` | **New (done)** | Pi-hole v6 setup: enables `misc.etc_dnsmasq_d`, sets `dns.upstreams`, installs wildcard `address=/dev.furyhawk.lol/{{ edge_ip }}`; applied idempotently to `.155` (`pihole`) and secondary `.240` (`pihole2`) |
 | `ansible/Playbooks/templates/docker-daemon.json.j2` | **New (done)** | Docker log rotation / daemon defaults |
 | `ansible/inventory/dev.yml`, `ansible/inventory/prod.yml` | **New (done)** | Node inventory with roles/labels |
-| `swarm/core.yml` | **Modify (done)** | Env-driven ACME flags, pinned image, acme bind mount, healthcheck, update_config, resource limits |
+| `swarm/core.yml` | **Modify (done)** | Env-driven ACME flags, pinned image, acme bind mount, healthcheck (`/usr/local/bin/traefik`), update_config, resource limits |
+| `swarm/traefik/dev_services.yml` | **New (done)** | Dev-only dynamic config (empty) so the dev edge doesn't request prod hostnames via Namecheap DNS-01 |
 | `swarm/env/common.env.example`, `dev.env.example`, `prod.env.example` | **New (done)** | Explicit env layout; no dependency on `99profile.sh`; `.gitignore` updated to keep examples only |
 | `swarm/.env.example` | **No change** | New vars are documented in `swarm/env/*.env.example` instead |
 | `swarm/services.yml`, `authentik.yml`, `docmost.yml`, `prometheus/prometheus.yml` | **Modify** | Remove hardcoded `192.168.50.220`; env-driven DB/proxy/targets |

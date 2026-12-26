@@ -1,0 +1,6 @@
+# Dynamic config for the dev edge (cloudy-dev-01).
+# Keep prod routers from services.yml off the dev edge: every router with
+# certResolver: le triggers its own Namecheap DNS-01 challenge at startup,
+# which races the whole-zone setHosts call and hits Namecheap rate limits.
+# Dev services are discovered from Swarm labels; add dev-only file routers here.
+{}

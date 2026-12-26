@@ -143,7 +143,7 @@ services:
       # Mount the configuration file for Traefik
       - /mnt/data/config/traefik/services.yml:/etc/traefik/services.yml:ro
     healthcheck:
-      test: ["CMD", "/traefik", "healthcheck", "--ping"]
+      test: ["CMD", "/usr/local/bin/traefik", "healthcheck", "--ping"]
       interval: 30s
       timeout: 5s
       retries: 3

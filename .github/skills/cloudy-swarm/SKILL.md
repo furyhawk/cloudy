@@ -24,7 +24,7 @@ This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.1
 - Ceph: 3 MONs (`dc00`, `dc09`, `dc10`), active MGR and MDS on `dc10`, 5 OSDs (3 on `dc10`, 1 on `dc00`, 1 on `dc09`). `ceph -s` currently reports `HEALTH_WARN` (insecure key types, older daemons). CRUSH rule `replicated_rule` chooses by host; `ceph_pool` is size 2 / min_size 2.
 - CephFS storage `cephfs` is registered cluster-wide (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) and active on `dc10`; `/mnt/pve/cephfs/cloudy-dev` exists, owned `100000:100000` for the unprivileged LXC idmap.
 - LXC `906` (`swarm`, running on `dc10`, `192.168.50.220`): Alpine, unprivileged, 6 cores / 23 GiB RAM, rootfs `ceph_pool:vm-906-disk-0` (258G), `mp1: /mnt/media` (CIFS share at `/var/media`).
-- LXC `241` (`cloudy-dev-01`, running on `dc10`, `192.168.50.241`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 12 GiB, rootfs `ceph_pool:vm-241-disk-0` (64G), `mp0: /mnt/pve/cephfs/cloudy-dev` → `/mnt/data` (CephFS). Bootstrapped: Docker 29.10.2, Swarm leader, labels `edge=true`, `role=manager`, `traefik-public.traefik-public-certificates=true`, overlay network `traefik-public`, `/mnt/data/config/traefik/services.yml`, `/mnt/data/traefik/acme.json` (0600).
+- LXC `241` (`cloudy-dev-01`, running on `dc10`, `192.168.50.241`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 12 GiB, rootfs `ceph_pool:vm-241-disk-0` (64G), `mp0: /mnt/pve/cephfs/cloudy-dev` → `/mnt/data` (CephFS). Bootstrapped: Docker 29.10.2, Swarm leader, labels `edge=true`, `role=manager`, `traefik-public.traefik-public-certificates=true`, `/mnt/data/traefik/acme.json` (0600). Stack `core` is deployed: `core_traefik` 1/1 healthy (traefik:v3.8.3), `core_cronjob` 1/1, `core_gantry` 0/0; the core stack created the `traefik-public` overlay network. Postfix is disabled in the CT (it held port 25 and blocked Traefik's host-mode port 25). The edge dynamic config is `swarm/traefik/dev_services.yml` copied to `/mnt/data/config/traefik/services.yml` — deliberately empty so Traefik does not trigger Namecheap DNS-01 for every prod router. `acme.json` holds a valid Let's Encrypt cert for `dashboard.dev.furyhawk.lol` (issued via Namecheap DNS-01) and nothing else.
 - LXC `240` (`pihole`, running on `dc10`, `192.168.50.240`): Debian 12, unprivileged, 1 core / 1 GiB, rootfs `ceph_pool:vm-240-disk-0` (8G); secondary Pi-hole v6 resolver.
 - LXC `105` (`nfs`, stopped on `dc10`, `192.168.50.225`): rootfs `ceph_pool:vm-105-disk-0`.
 
@@ -79,6 +79,23 @@ ssh cloudy.local 'cd ~/cloudy && set -a && . ./swarm/.env && set +a && docker st
 ```
 
 Do not use `make deploy-<stack>` for an uncommitted edit: it runs `git pull` first.
+
+## Deploying core to the dev edge (no Docker CLI on this Mac)
+
+Copy the stack file and env files into the CT, deploy there, then remove the copied secrets:
+
+```bash
+scp swarm/core.yml swarm/env/common.env swarm/env/dev.env root@192.168.50.241:/tmp/
+ssh root@192.168.50.241 'mkdir -p /tmp/cloudy-deploy && mv /tmp/core.yml /tmp/common.env /tmp/dev.env /tmp/cloudy-deploy/ && cd /tmp/cloudy-deploy && set -a && . ./common.env && . ./dev.env && set +a && docker stack deploy --compose-file core.yml core --detach; rm -rf /tmp/cloudy-deploy'
+```
+
+Traefik notes for this edge:
+
+- `docker service update --force core_traefik` blocks until convergence; use `--detach=false` sparingly or scale `core_traefik=0/1` when editing `acme.json`.
+- Healthcheck must be `["CMD", "/usr/local/bin/traefik", "healthcheck", "--ping"]`; `/traefik` does not exist in `traefik:v3.8.3`, so a bad path makes the service unhealthy and Swarm rolls the update back.
+- Namecheap DNS-01 throttles: one challenge per host with whole-zone `setHosts`; never load `swarm/traefik/services.yml` (many prod routers) onto the dev edge.
+- TLS is env-driven: `swarm/env/dev.env` uses `ACME_DNSCHALLENGE=true` + `ACME_DNS_PROVIDER=namecheap` with the Namecheap API credentials. `dev.env` is gitignored and holds real secrets.
+- `https://dashboard.dev.furyhawk.lol` → `401` (basic auth `USERNAME`/`HASHED_PASSWORD`), `http://` → `301` to HTTPS.
 
 ## Common probes
 

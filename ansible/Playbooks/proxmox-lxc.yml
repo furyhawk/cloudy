@@ -17,7 +17,7 @@
   become: true
   vars:
     docker_apt_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, 'amd64') }}"
-    traefik_dynamic_config_src: "{{ playbook_dir }}/../../swarm/traefik/services.yml"
+    traefik_dynamic_config_src: "{{ playbook_dir }}/../../swarm/traefik/{{ traefik_dynamic_config_file | default('services.yml') }}"
     traefik_data_dirs:
       - /mnt/data/config/traefik
       - /mnt/data/traefik
@@ -95,6 +95,20 @@
         enabled: true
         state: started
 
+    # The Debian LXC template enables Postfix on localhost:25, which blocks
+    # Traefik's host-mode port 25 publish.
+    - name: Check for the Postfix unit file
+      ansible.builtin.stat:
+        path: /lib/systemd/system/postfix.service
+      register: postfix_unit
+
+    - name: Stop and disable Postfix
+      ansible.builtin.systemd:
+        name: postfix.service
+        state: stopped
+        enabled: false
+      when: postfix_unit.stat.exists
+
     - name: Create deploy user
       ansible.builtin.user:
         name: deploy
@@ -171,17 +185,9 @@
       ansible.builtin.command: docker swarm init --advertise-addr {{ swarm_advertise_addr | default(ansible_host) }}
       when: swarm_state.stdout | trim != 'active'
 
-    - name: Check traefik-public overlay network
-      ansible.builtin.command: docker network inspect {{ traefik_network | default('traefik-public') }}
-      register: traefik_network_check
-      changed_when: false
-      failed_when: false
-
-    - name: Create traefik-public overlay network
-      ansible.builtin.command: >-
-        docker network create --driver overlay --attachable
-        {{ traefik_network | default('traefik-public') }}
-      when: traefik_network_check.rc != 0
+    # traefik-public is created by the core stack (swarm/core.yml); other stacks
+    # reference it as external. Creating it here first makes `docker stack deploy
+    # core` fail with "network with name traefik-public already exists".
 
 - name: Join additional Swarm managers
   hosts: swarm_managers

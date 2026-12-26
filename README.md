@@ -70,7 +70,8 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
    ```bash
    make bootstrap ENV=dev
    ```
-5. Deploy from a workstation using a Docker context over SSH:
+   The playbook disables the Debian template's Postfix (it binds port 25 and blocks Traefik's host-mode port 25). `traefik-public` is created by the `core` stack, not by bootstrap. The dev edge gets `swarm/traefik/dev_services.yml` (empty) via `traefik_dynamic_config_file` rather than `services.yml`: prod routers in `services.yml` each trigger a Namecheap DNS-01 challenge at Traefik startup and flood the API (`Too many requests` / `setHosts` 405 races).
+5. Deploy `core` from a workstation using a Docker context over SSH (this Mac has no Docker CLI, so either run it from a host that does, or copy `swarm/core.yml`, `swarm/env/common.env`, and `swarm/env/dev.env` to the LXC and run the same `docker stack deploy` there):
    ```bash
    docker context create cloudy-dev --docker "host=ssh://root@192.168.50.241"
    make deploy-core ENV=dev DOCKER_CONTEXT=cloudy-dev EDGE_HOST=root@192.168.50.241
@@ -80,7 +81,8 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 6. Validate:
    ```bash
    dig +short app.dev.furyhawk.lol @192.168.50.155
-   curl -I https://dashboard.dev.furyhawk.lol
+   curl -I https://dashboard.dev.furyhawk.lol   # 401 basic auth, valid Let's Encrypt cert
+   curl -I http://dashboard.dev.furyhawk.lol    # 301 -> https
    ssh root@192.168.50.241 docker service ls
    ```
 7. Production uses the same commands with the prod profile/inventory/env:

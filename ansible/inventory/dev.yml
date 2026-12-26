@@ -8,8 +8,10 @@ all:
   vars:
     ansible_user: root
     ansible_python_interpreter: /usr/bin/python3
-    traefik_network: traefik-public
     traefik_dynamic_config: true
+    # Dev edge uses a dev-only file config; services.yml holds prod routers
+    # whose certResolver: le entries flood Namecheap DNS-01 at startup.
+    traefik_dynamic_config_file: dev_services.yml
   children:
     dns:
       hosts:
