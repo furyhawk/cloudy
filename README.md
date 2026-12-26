@@ -95,7 +95,7 @@ Active production stacks (`make deploy-all ENV=prod SWARM_HOST=root@192.168.50.2
 | `emqx` | `swarm/emqx.yml` | MQTT broker + MQTTX (`mqtt`, `broker`, `mqttx.<domain>`) |
 | `forgejo` | `swarm/forgejo.yml` | Forgejo git forge (`forge.<domain>`) |
 | `homeassistant` | `swarm/homeassistant.yml` | Home Assistant (`ha.<domain>`) |
-| `monitoring` | `swarm/prometheus-grafana.yml` | Prometheus, Grafana, Blackbox exporter (`prometheus`, `grafana.<domain>`) |
+| `monitoring` | `swarm/prometheus-grafana.yml` | Prometheus, Grafana, Blackbox exporter, Node exporter (2 nodes), socket-proxy (`prometheus`, `grafana.<domain>`) |
 | `nodepad` | `swarm/nodepad.yml` | Locally built Next.js notepad (`pad.<domain>`) |
 | `openwebui` | `swarm/openwebui.yml` | Open WebUI + Ollama + ChromaDB (`bot.<domain>`) |
 | `portainer` | `swarm/portainer.yml` | Portainer CE + agents (`portainer`, `port.<domain>`) |
@@ -189,7 +189,7 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 - **Swarm VIP/IPVS is not available inside unprivileged Proxmox LXCs** (`operation not permitted` when Docker creates IPVS services). Use `tasks.<service>` DNS names for container-to-container connections instead of single-label service names (for example `DATABASE__HOSTNAME=tasks.postgres_db` in `swarm/env/prod.env`, `tasks.nextcloud_db`/`tasks.nextcloud_redis`, `tasks.docmost_redis`, `tasks.openwebui_chromadb`/`tasks.openwebui_ollama`). The services must share an overlay network for `tasks.*` DNS to resolve.
 - Remove search domains from the LXCs (`pct set <vmid> --delete searchdomain`): combined with public `*.furyhawk.lol` wildcard DNS, a search domain hijacks single-label lookups to the public IP.
 - LAN DNS is split-horizon: both Pi-holes resolve `dev.furyhawk.lol` → `192.168.50.241` and production `furyhawk.lol` (apex + subdomains) → `192.168.50.250`, while public DNS still resolves to the WAN IP.
-- Swarm hardening: all stacks define update/rollback policy (`x-swarm-update`), `api_server` waits for Postgres and has a healthcheck, and monitoring includes blackbox HTTP/TCP probes (18 Prometheus targets).
+- Swarm hardening: all stacks define update/rollback policy (`x-swarm-update`), `api_server` waits for Postgres and has a healthcheck, and monitoring includes blackbox HTTP/TCP probes plus node-exporter on both Swarm nodes (20 Prometheus targets, 30s scrapes). The **Server Health & Issue Detection** Grafana dashboard covers node CPU/memory/disk/network, probe failures, TLS expiry, Traefik 5xx and CrowdSec activity.
 - Cutover record/rollback details and prod runbooks are in [.github/skills/cloudy-swarm/SKILL.md](.github/skills/cloudy-swarm/SKILL.md).
 - See [plan/production-migration-after-action-report.md](plan/production-migration-after-action-report.md) for the after-action report and maintenance guide.
 

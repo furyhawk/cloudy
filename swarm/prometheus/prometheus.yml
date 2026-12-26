@@ -26,6 +26,29 @@ scrape_configs:
     static_configs:
       - targets: ['tasks.crowdsec_crowdsec:6060']
 
+  # Scrape node-exporter on each Swarm node via Docker Swarm service discovery.
+  # Uses the monitoring socket-proxy on the internal overlay (read-only API).
+  - job_name: 'node-exporter'
+    dockerswarm_sd_configs:
+      - host: tcp://tasks.monitoring_socket-proxy:2375
+        role: tasks
+        port: 9100
+        refresh_interval: 60s
+    relabel_configs:
+      - source_labels: [__meta_dockerswarm_service_name]
+        regex: 'monitoring_node-exporter'
+        action: keep
+      - source_labels: [__meta_dockerswarm_task_desired_state]
+        regex: running
+        action: keep
+      - source_labels: [__meta_dockerswarm_network_name]
+        regex: 'traefik-public'
+        action: keep
+      - source_labels: [__meta_dockerswarm_node_hostname]
+        target_label: node
+      - source_labels: [__meta_dockerswarm_task_slot]
+        target_label: slot
+
   # Synthetic HTTP/TLS probes for the main public entrypoints via blackbox-exporter.
   # The probe targets use public DNS (WAN hairpin); expected status list allows
   # redirects and auth-protected dashboards (301/302/401/403).

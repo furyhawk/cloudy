@@ -14,8 +14,40 @@ x-swarm-update: &swarm-update
 networks:
   traefik-public:
     external: true
+  monitoring-internal:
+    driver: overlay
+    attachable: true
 
 services:
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    environment:
+      INFO: 1
+      PING: 1
+      VERSION: 1
+      NODES: 1
+      NETWORKS: 1
+      SERVICES: 1
+      TASKS: 1
+      SWARM: 1
+      POST: 0
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - monitoring-internal
+    deploy:
+      <<: *swarm-update
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+
   prometheus:
     image: prom/prometheus:latest
     command:
@@ -25,11 +57,19 @@ services:
       - '--web.console.libraries=/etc/prometheus/console_libraries'
       - '--web.console.templates=/etc/prometheus/consoles'
       - '--web.enable-lifecycle'
+      - '--log.level=${PROMETHEUS_LOG_LEVEL:-debug}'
+      - '--log.format=logfmt'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
     volumes:
       - /mnt/data/monitoring_prometheus_data:/prometheus
       - /mnt/data/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     networks:
       - traefik-public
+      - monitoring-internal
     ports:
       - target: 9090
         published: 9090
@@ -59,6 +99,11 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_INSTALL_PLUGINS=${GRAFANA_PLUGINS:-}
       - GF_SERVER_ROOT_URL=https://grafana.${DOMAIN}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - /mnt/data/monitoring_grafana_data:/var/lib/grafana
       - /mnt/data/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
@@ -83,10 +128,48 @@ services:
         - traefik.http.routers.grafana-https.tls.certresolver=le
         - traefik.http.services.grafana.loadbalancer.server.port=3000
 
+  node-exporter:
+    image: prom/node-exporter:latest
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/host/root'
+      - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)'
+      - '--no-collector.ipvs'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+      - /etc/hostname:/etc/nodename:ro
+    networks:
+      - traefik-public
+    deploy:
+      <<: *swarm-update
+      mode: global
+      placement:
+        constraints:
+          - node.platform.os == linux
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+        reservations:
+          memory: 64M
+
   blackbox-exporter:
     image: prom/blackbox-exporter:latest
     command:
       - '--config.file=/etc/blackbox_exporter/config.yml'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     volumes:
       - /mnt/data/prometheus/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
     networks:

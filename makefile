@@ -273,17 +273,13 @@ setup-grafana:
 		scp ./swarm/grafana/grafana.ini $(SWARM_HOST):/mnt/data/grafana/grafana.ini ;\
 		scp ./swarm/grafana/provisioning/datasources/prometheus.yml $(SWARM_HOST):/mnt/data/grafana/provisioning/datasources/prometheus.yml ;\
 		scp ./swarm/grafana/provisioning/dashboards/default.yml $(SWARM_HOST):/mnt/data/grafana/provisioning/dashboards/default.yml ;\
-		scp ./swarm/grafana/dashboards/prometheus-overview.json $(SWARM_HOST):/mnt/data/grafana/dashboards/prometheus-overview.json ;\
-		scp ./swarm/grafana/dashboards/crowdsec-overview.json $(SWARM_HOST):/mnt/data/grafana/dashboards/crowdsec-overview.json ;\
-		scp ./swarm/grafana/dashboards/traefik-overview.json $(SWARM_HOST):/mnt/data/grafana/dashboards/traefik-overview.json ;\
+		scp ./swarm/grafana/dashboards/*.json $(SWARM_HOST):/mnt/data/grafana/dashboards/ ;\
 	else \
 		mkdir -p /mnt/data/grafana/provisioning/datasources /mnt/data/grafana/provisioning/dashboards /mnt/data/grafana/dashboards ;\
 		cmp -s ./swarm/grafana/grafana.ini /mnt/data/grafana/grafana.ini 2>/dev/null || cp ./swarm/grafana/grafana.ini /mnt/data/grafana/grafana.ini ;\
 		cmp -s ./swarm/grafana/provisioning/datasources/prometheus.yml /mnt/data/grafana/provisioning/datasources/prometheus.yml 2>/dev/null || cp ./swarm/grafana/provisioning/datasources/prometheus.yml /mnt/data/grafana/provisioning/datasources/prometheus.yml ;\
 		cmp -s ./swarm/grafana/provisioning/dashboards/default.yml /mnt/data/grafana/provisioning/dashboards/default.yml 2>/dev/null || cp ./swarm/grafana/provisioning/dashboards/default.yml /mnt/data/grafana/provisioning/dashboards/default.yml ;\
-		cmp -s ./swarm/grafana/dashboards/prometheus-overview.json /mnt/data/grafana/dashboards/prometheus-overview.json 2>/dev/null || cp ./swarm/grafana/dashboards/prometheus-overview.json /mnt/data/grafana/dashboards/prometheus-overview.json ;\
-		cmp -s ./swarm/grafana/dashboards/crowdsec-overview.json /mnt/data/grafana/dashboards/crowdsec-overview.json 2>/dev/null || cp ./swarm/grafana/dashboards/crowdsec-overview.json /mnt/data/grafana/dashboards/crowdsec-overview.json ;\
-		cmp -s ./swarm/grafana/dashboards/traefik-overview.json /mnt/data/grafana/dashboards/traefik-overview.json 2>/dev/null || cp ./swarm/grafana/dashboards/traefik-overview.json /mnt/data/grafana/dashboards/traefik-overview.json ;\
+		for f in ./swarm/grafana/dashboards/*.json; do b="$$(basename "$$f")"; cmp -s "$$f" "/mnt/data/grafana/dashboards/$$b" 2>/dev/null || cp "$$f" "/mnt/data/grafana/dashboards/$$b"; done ;\
 	fi ;\
 	}
 deploy-grafana: STACK := grafana
@@ -295,9 +291,11 @@ setup-prometheus:
 	if [ -n "$(SWARM_HOST)" ]; then \
 		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/prometheus' ;\
 		scp ./swarm/prometheus/prometheus.yml $(SWARM_HOST):/mnt/data/prometheus/prometheus.yml ;\
+		scp ./swarm/prometheus/blackbox.yml $(SWARM_HOST):/mnt/data/prometheus/blackbox.yml ;\
 	else \
 		mkdir -p /mnt/data/prometheus ;\
 		cmp -s ./swarm/prometheus/prometheus.yml /mnt/data/prometheus/prometheus.yml 2>/dev/null || cp ./swarm/prometheus/prometheus.yml /mnt/data/prometheus/prometheus.yml ;\
+		cmp -s ./swarm/prometheus/blackbox.yml /mnt/data/prometheus/blackbox.yml 2>/dev/null || cp ./swarm/prometheus/blackbox.yml /mnt/data/prometheus/blackbox.yml ;\
 	fi ;\
 	}
 deploy-prometheus: STACK := prometheus
