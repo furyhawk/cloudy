@@ -1,3 +1,16 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 networks:
   net:
     driver: overlay
@@ -40,6 +53,7 @@ services:
       - net
       - traefik-public
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.open_webui.open_webui == true
@@ -74,6 +88,7 @@ services:
     networks:
       - net
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.open_webui.open_webui == true
@@ -99,6 +114,7 @@ services:
     networks:
       - net
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.open_webui.open_webui == true

@@ -1,3 +1,16 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 volumes:
   prometheus_data: {}
   grafana_data: {}
@@ -25,6 +38,7 @@ services:
       - target: 9090
         published: 9090
     deploy:
+      <<: *swarm-update
       mode: replicated
       replicas: 1
       placement:
@@ -57,6 +71,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       mode: replicated
       replicas: 1
       placement:
@@ -71,3 +86,19 @@ services:
         - traefik.http.routers.grafana-https.tls=true
         - traefik.http.routers.grafana-https.tls.certresolver=le
         - traefik.http.services.grafana.loadbalancer.server.port=3000
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:latest
+    command:
+      - '--config.file=/etc/blackbox_exporter/config.yml'
+    volumes:
+      - /mnt/data/prometheus/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    networks:
+      - traefik-public
+    deploy:
+      <<: *swarm-update
+      mode: replicated
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager

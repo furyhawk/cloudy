@@ -1,0 +1,12 @@
+# Blackbox exporter modules for Prometheus synthetic probes.
+modules:
+  http_healthy:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      preferred_ip_protocol: ip4
+      valid_status_codes: [200, 301, 302, 401, 403]
+  tcp_connect:
+    prober: tcp
+    timeout: 5s

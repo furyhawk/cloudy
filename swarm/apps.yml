@@ -1,3 +1,16 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 x-environment: &app-environment
   DOMAIN: "${DOMAIN:-furyhawk.lol}"
   STREAMLIT_FIN_SERVER_PORT: 8501
@@ -36,6 +49,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       # placement:
       #   constraints:
       #     - node.labels.adminer.pgadmin == true
@@ -55,6 +69,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -74,6 +89,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -104,6 +120,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.jellyfin.jellyfin_config == true
@@ -127,6 +144,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -148,6 +166,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       # placement:
       #   constraints:
       #     - node.labels.privatebin.privatebin_data == true
@@ -172,6 +191,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -190,6 +210,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -208,6 +229,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -226,6 +248,7 @@ services:
     networks:
       - traefik-public
     deploy:
+      <<: *swarm-update
       # placement:
       #   constraints:
       #     - node.labels.site.site_server == true

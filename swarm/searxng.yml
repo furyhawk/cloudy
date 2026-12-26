@@ -1,3 +1,16 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 volumes:
   # searxng_data: {}
   valkey_data2: {}
@@ -34,6 +47,8 @@ services:
     #   placement:
     #     constraints:
     #       - node.labels.searxng.redis == true
+    deploy:
+      <<: *swarm-update
 
   searxng:
     image: docker.io/searxng/searxng:latest
@@ -67,6 +82,7 @@ services:
       - searxng
       - traefik-public
     deploy:
+      <<: *swarm-update
       # placement:
       #   constraints:
       #     - node.labels.searxng.searxng_data == true

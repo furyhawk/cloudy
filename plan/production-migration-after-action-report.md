@@ -9,6 +9,8 @@
 
 Production was migrated successfully with approximately **4 minutes of public downtime**. All 18 stacks are deployed and converged, and all **53 application hostnames** return the same HTTP status through both the legacy `192.168.50.220` path and the public WAN IP as they did before cutover.
 
+Post-migration Swarm hardening is also live: all production stacks carry a standard `update_config` + `rollback_config` policy, `services_api_server` waits for Postgres before running migrations and has a healthcheck, and the monitoring stack now runs a blackbox exporter with 18 green Prometheus targets (3 service scrapes + 14 HTTP probes + 1 Postgres TCP probe).
+
 Cutover did not require an OPNsense change: after stopping old LXC `906` and doing the final data sync, `192.168.50.220` was added as `net1` (`eth1`) on CT `250`. The existing OPNsense DNAT rules therefore reach the new Traefik edge unchanged. Old LXC `906` is stopped with `onboot=0` and retains the old data for rollback.
 
 The most important technical discovery was that **Docker Swarm VIP/IPVS does not work inside unprivileged Proxmox LXCs** (`operation not permitted` when creating IPVS services). Production internal service names now use `tasks.<service>` DNS instead of single-label service VIPs. The second major DNS discovery was that leaving an LXC search domain (e.g. `search furyhawk.lol`) causes single-label lookups to fall through to the public `*.furyhawk.lol` wildcard and resolve to the WAN IP. Search domains are now removed and disabled by default in the provisioning script.
@@ -24,6 +26,8 @@ The most important technical discovery was that **Docker Swarm VIP/IPVS does not
 | Prod media | `mp1: /mnt/media` on both CTs → `/var/media` (shared CIFS) |
 | Prod stacks | 18: `apps`, `authentik`, `cinder`, `core`, `crowdsec`, `docmost`, `emqx`, `forgejo`, `homeassistant`, `monitoring` (file `swarm/prometheus-grafana.yml`), `nextcloud`, `nodepad`, `openwebui`, `portainer`, `searxng`, `secondary`, `services`, `wekan` |
 | Stateful placement | Stateful volumes are on CT `250`'s RBD rootfs; services are pinned to `node.labels.data == true` or their existing specific labels |
+| Swarm deploy policy | Every prod stack defines `x-swarm-update` (`update_config`: parallelism 1, delay 10s, stop-first, `failure_action: rollback`, monitor 30s; `rollback_config`: parallelism 1, delay 5s, stop-first); live on all stacks |
+| Monitoring probes | `monitoring_blackbox-exporter` probes 14 HTTP endpoints + `tasks.services_postgres_db:5432`; Prometheus config `/mnt/data/prometheus/prometheus.yml`, modules `/mnt/data/prometheus/blackbox.yml`; 18 targets up |
 | Traefik edge | `core_traefik` `traefik:v3.8.3`, host-mode ports `25, 80, 443, 587, 993, 995, 1883, 8033, 8082, 8083, 8084`; `/mnt/data/traefik/acme.json` has 70 valid certs (`0600`) |
 | LAN DNS (split-horizon) | Both Pi-holes (`.155`, `.240`): `dev.furyhawk.lol` → `192.168.50.241`; production zone `furyhawk.lol` (apex + subdomains) → `192.168.50.250` |
 | Legacy host | LXC `906` (`dc10`, `192.168.50.220` configured but stopped), `onboot=0`, kept for rollback |
@@ -56,7 +60,7 @@ The most important technical discovery was that **Docker Swarm VIP/IPVS does not
 | LXC search domain hijacked single-label DNS | Some single-label lookups resolved to WAN IP `101.100.160.113` | Public `*.furyhawk.lol` wildcard plus `search furyhawk.lol` makes `postgres_db` resolve as `postgres_db.furyhawk.lol` | Removed `searchdomain` from CT configs, removed `search` from `/etc/resolv.conf`, restarted Docker | Provisioner no longer sets a search domain; add a post-bootstrap assertion that `search` is absent in `/etc/resolv.conf` and container resolv.conf |
 | Migrated config files still had old IP / single-label hosts | PrivateBin, Nextcloud, Prometheus failed until corrected | Data copied from old host contained `192.168.50.220` and `db`/`redis`/VIP references | Updated `conf.php` (`tasks.postgres_db`), Nextcloud `config.php` (`tasks.nextcloud_db`/`tasks.nextcloud_redis`), Prometheus target (`tasks.core_traefik:8082`) | Include post-restore config audit (`grep` for old IPs and single-label hosts); add a preflight script for migrated data/config |
 | `nodepad:latest` was not a registry image | Service could not start on a fresh node | Image was locally built on the old prod host | `docker save | docker load` to prod manager and placed on manager | Publish locally built images to a registry (or add an explicit image-transfer step to the runbook) |
-| `api_server` restarted on cold boot | One transient failed task | Swarm does not wait for `postgres_db` readiness; `tasks.postgres_db` DNS was not registered yet at container start | Swarm restarted the task; it connected and wrote Postgres successfully | Add retry/backoff or an entrypoint wait for DB DNS/TCP before migrations; verify after host reboot |
+| `api_server` restarted on cold boot | One transient failed task | Swarm does not wait for `postgres_db` readiness; `tasks.postgres_db` DNS was not registered yet at container start | Swarm restarted the task; then added a `/dev/tcp` wait loop for `${DATABASE__HOSTNAME}:${DATABASE__PORT}` before `init.sh` and a Python healthcheck on `/` | Wait loop + healthcheck are now deployed; verify with a full CT 250 reboot test during the next maintenance window |
 | No OPNsense API/SSH access | Could not update DNAT or DHCP option 6 from automation | Router only exposes web UI; credentials/API not available | Used `.220` alias on CT `250`; left DHCP/DNAT cleanup as manual | Add OPNsense API key to secret storage; migrate DNAT targets to `.250`; remove stale DNAT ports (`7474`, `7687`, `8000`, `8501`, `8888`, `18083`, `9099`) after confirming they are unused |
 | No backup jobs or HA resources configured on Proxmox | Production currently has no tested restore path beyond old CT `906` | Migration focused on cutover; `pvesh get /cluster/backup` is empty; `ha-manager status` shows only quorum/standby | Old CT `906` kept stopped for rollback | **Priority:** configure PBS/offsite backups for CT `250`/`251` and separate CephFS `/mnt/data` snapshots; test restore; evaluate Proxmox HA (`ha-manager add ct:250`) or second edge |
 | Prometheus service ingress port not listening | Raw `:9090` is unavailable on CT `250` | Docker Swarm ingress publish mode is unreliable in this unprivileged LXC environment | Prometheus is accessed through Traefik (`https://prometheus.furyhawk.lol`, basic auth) | Prefer Traefik routes; if a raw port is required, use host mode and verify binding |
@@ -71,10 +75,10 @@ The most important technical discovery was that **Docker Swarm VIP/IPVS does not
 
 ### P1 — reliability and security
 1. **Proxmox HA / topology review.** Both prod CTs are currently on `dc00`; `dc00` is the host-level SPOF. With Ceph RBD rootfs, evaluate `ha-manager add ct:250` / `ct:251` or spread CTs across hosts and verify CephFS mount behavior on failover. Keep `acme.json` single-writer.
-2. **Monitoring and alerting.** Current Prometheus scrapes only `crowdsec`, `prometheus`, and `traefik`. Add node/cAdvisor/blackbox exporters, Alertmanager/email notifications, service-down alerts, disk/Ceph alerts, and certificate-expiry alerts; verify dashboards in Grafana.
+2. **Monitoring and alerting.** Blackbox exporter now adds 14 HTTP/TLS probes and a Postgres TCP probe (18 green targets) alongside `crowdsec`, `prometheus`, and `traefik`. Still add node/cAdvisor exporters, Alertmanager/email notifications, service-down/disk/Ceph/cert-expiry alerts, and verify dashboards in Grafana.
 3. **Fix Ceph `HEALTH_WARN`.** Plan upgrades for the older Ceph daemons and review insecure key-type warnings; confirm MON quorum and OSD redundancy.
 4. **Secret hygiene.** `swarm/env/prod.env` and migrated config files contain plaintext credentials. Rotate weak/default secrets, restrict file ownership (`0600` for env/acme), consider SOPS/age or Docker secrets, and never commit real env files.
-5. **Cold-start resilience.** Add DB readiness retry/backoff to `services_api_server` and any other app that runs migrations at startup. Verify full reboot of CT `250` + `251` causes no crash-loop beyond one expected retry.
+5. **Cold-start resilience (implemented for `api_server`).** `services_api_server` now waits for `tasks.postgres_db:5432` via a shell `/dev/tcp` loop before running `init.sh`, and has a `/` healthcheck. Verify with a full reboot of CT `250` + `251` in a maintenance window; apply the same wait pattern to any future app that migrates on startup.
 
 ### P2 — maintainability
 1. **Add a post-restore/preflight config audit script** that flags `192.168.50.220`, single-label service hosts, `LOCALDOMAIN`, and search domains in stacks and migrated config files.
@@ -150,6 +154,7 @@ ssh root@192.168.50.250 '
    ssh root@192.168.50.250 'cd /root/cloudy && set -a && . swarm/env/common.env && . swarm/env/prod.env && set +a && docker stack deploy --with-registry-auth --compose-file swarm/<stack>.yml <stack>'
    ssh root@192.168.50.250 'docker service ls; docker service ps --no-trunc <stack>_<service>'
    ```
+   All stacks inherit `update_config`/`rollback_config` from `x-swarm-update` (stop-first, parallelism 1, failure_action rollback). Changing only update policy does not restart tasks; changes to image/env/command/mounts do a rolling update and roll back automatically if the new task fails.
 4. Notes:
    - `monitoring` is deployed from `swarm/prometheus-grafana.yml`, stack name `monitoring`.
    - `nodepad:latest` is locally built and must be present on the node running it (manager); transfer with `docker save nodepad:latest | ssh root@192.168.50.250 'docker load'` or publish it to a registry.
@@ -175,11 +180,15 @@ Application checks on CT `250`:
 ssh root@192.168.50.250 'c=$(docker ps -q --filter name=nextcloud_nextcloud | head -1); docker exec $c php occ status'
 # All services converged
 ssh root@192.168.50.250 'docker service ls --format "{{.Name}} {{.Replicas}}" | awk '\''{split($2,a,"/"); if(a[1]!=a[2]) print}'\'''
-# Prometheus targets (from the Prometheus container)
+# Prometheus targets (from the Prometheus container); expect 18 targets up
 ssh root@192.168.50.250 'c=$(docker ps -q --filter name=monitoring_prometheus | head -1); docker exec $c sh -c "wget -qO- http://127.0.0.1:9090/api/v1/targets" | head -c 500'
+# After editing blackbox hosts/config, reload Prometheus without restarting it
+ssh root@192.168.50.250 'c=$(docker ps -q --filter name=monitoring_prometheus | head -1); docker exec $c sh -c "wget -qO- --post-data=\"\" http://127.0.0.1:9090/-/reload"'
 # Expected: 70 certs, file mode 0600
 ssh root@192.168.50.250 'ls -l /mnt/data/traefik/acme.json'
 ```
+
+To add a hostname to synthetic monitoring, edit `swarm/prometheus/prometheus.yml` (`blackbox-http` targets), copy it to `/mnt/data/prometheus/prometheus.yml`, and reload Prometheus. Keep only endpoints whose expected HTTP code is `200/301/302/401/403` in the module; add a new module in `swarm/prometheus/blackbox.yml` if stricter status handling is needed.
 
 Also check public WAN path when needed:
 ```bash
@@ -235,7 +244,7 @@ Design target:
 | Single-label connection fails / `operation not permitted` in Docker logs | Expected VIP/IPVS limitation in unprivileged LXC | Replace single-label host with `tasks.<service>`; never try to fix IPVS inside the CT |
 | Service resolves to `101.100.160.113` | LXC or container has `search` domain | `pct set <vmid> --delete searchdomain`; remove `search` from `/etc/resolv.conf`; restart Docker |
 | Traefik `middleware "crowdsec-bouncer@swarm" does not exist` | During first minute after boot, stacks may not be ready | Wait for `crowdsec_traefik-bouncer`/`authentik_authentik-server` 1/1; if persistent inspect their tasks/logs |
-| `services_api_server` restarts at boot | Postgres DNS not registered yet | Wait for `services_postgres_db` 1/1; confirm it reaches 1/1; add retry to app if recurring |
+| `services_api_server` starts slowly / waiting for DB | New wait loop logs `waiting for tasks.postgres_db:5432...` until Postgres is reachable | Wait for `services_postgres_db` 1/1; `api_server` should start after the loop without crashing; healthcheck should go healthy within 60s |
 | Cert renewal warnings / Namecheap errors | Traefik ACME logs; `acme.json` ownership/mode | Keep `0600`, single Traefik writer; serialize cert work; avoid loading prod dynamic config on dev |
 | Disk full on CT `250` | `df -h / /mnt/data`, `docker system df` | Remove unused images/build cache; never prune volumes without backup; do not put Docker data-root on CephFS |
 | `.220` unreachable | `pct config 250`, `ip -br addr` inside CT `250`, `pct status 906` | Ensure CT `250` `net1` is up and legacy CT `906` is stopped; check OPNsense DNAT/ARP |

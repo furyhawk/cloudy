@@ -1,3 +1,16 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 services:
   # Note: PostgreSQL is an external service. You can find more information about the configuration here:
   # https://hub.docker.com/_/postgres
@@ -15,6 +28,7 @@ services:
     networks:
       - nextcloud-net
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.data == true
@@ -27,6 +41,8 @@ services:
     restart: always
     networks:
       - nextcloud-net
+    deploy:
+      <<: *swarm-update
 
   nextcloud:
     image: nextcloud:apache
@@ -50,6 +66,7 @@ services:
       - traefik-public
       - nextcloud-net
     deploy:
+      <<: *swarm-update
       restart_policy:
         condition: any
         delay: 5s
@@ -138,6 +155,7 @@ services:
       - db
       - redis
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.data == true

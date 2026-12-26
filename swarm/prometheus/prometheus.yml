@@ -25,3 +25,50 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ['tasks.crowdsec_crowdsec:6060']
+
+  # Synthetic HTTP/TLS probes for the main public entrypoints via blackbox-exporter.
+  # The probe targets use public DNS (WAN hairpin); expected status list allows
+  # redirects and auth-protected dashboards (301/302/401/403).
+  - job_name: 'blackbox-http'
+    metrics_path: /probe
+    params:
+      module: [http_healthy]
+    static_configs:
+      - targets:
+          - cloud.furyhawk.lol
+          - dashboard.furyhawk.lol
+          - authentik.furyhawk.lol
+          - doc.furyhawk.lol
+          - board.furyhawk.lol
+          - forge.furyhawk.lol
+          - media.furyhawk.lol
+          - bin.furyhawk.lol
+          - bot.furyhawk.lol
+          - api.furyhawk.lol
+          - grafana.furyhawk.lol
+          - prometheus.furyhawk.lol
+          - home.furyhawk.lol
+          - log.furyhawk.lol
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: tasks.monitoring_blackbox-exporter:9115
+
+  # TCP probe for the primary Postgres task.
+  - job_name: 'blackbox-tcp'
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets:
+          - tasks.services_postgres_db:5432
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: tasks.monitoring_blackbox-exporter:9115

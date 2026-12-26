@@ -1,3 +1,16 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 networks:
   wekan:
     driver: overlay
@@ -71,6 +84,7 @@ services:
     networks:
       - wekan
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.data == true
@@ -99,6 +113,7 @@ services:
       - wekan
       - traefik-public
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.data == true

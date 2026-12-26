@@ -1,3 +1,16 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
 services:
   crowdsec:
     image: crowdsecurity/crowdsec:slim
@@ -14,6 +27,7 @@ services:
       # `cscli console enroll` under `set -e`, so a rejected key kills the container
       # and the service crash-loops. Enroll explicitly with `make enroll-crowdsec`.
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.labels.data == true
@@ -48,6 +62,7 @@ services:
       - crowdsec-internal
       - traefik-public
     deploy:
+      <<: *swarm-update
       restart_policy:
         condition: any
     logging:
@@ -87,6 +102,7 @@ services:
       TASKS: 0
       VOLUMES: 0
     deploy:
+      <<: *swarm-update
       placement:
         constraints:
           - node.role == manager
