@@ -1,24 +1,64 @@
 ![GitHub commit activity](https://img.shields.io/github/commit-activity/m/furyhawk/cloudy)
 
-# Webapp + Streamlit + Traefik + Docker
-This simple project uses Traefik as a reverse proxy to a Streamlit application and handles SSL certs with Lets Encrypt.
+# cloudy — home server infrastructure
 
-- [AI](https://bot.furyhawk.lol/): OpenwebUI.
+Personal home-server and lab infrastructure: Docker Compose for local services, Docker Swarm stacks for production, plus Proxmox LXC provisioning, Ansible automation, and Kubernetes/Helm experiments. [Traefik](https://traefik.io/) fronts the Swarm stacks with Let's Encrypt certificates, CrowdSec protection, and split-horizon DNS via Pi-hole.
+
+- [AI](https://bot.furyhawk.lol/): Openwebui.
 - ~~[Chat](https://chat.furyhawk.lol/): Chat with AI.~~
 - [Stock Analysis Assistant](https://fin.furyhawk.lol/): AI assistant using GROQ and llama3.
 - ~~[Redlib](https://redlib.furyhawk.lol/): Reddit libre.~~
 - [Blog](https://info.furyhawk.lol/)
 - [Beyond All Information](https://bai.furyhawk.lol/): analyse your [Beyond All Reason](https://www.beyondallreason.info/) games.
 - [CheatSheets](https://cheat.furyhawk.lol/): Collection of cheatsheets.
-- [Forum](https://forum.furyhawk.lol/): Host your own forum.
-- [Neural Network Playground](https://furyhawk.github.io/playground): Understand neural network visually.
 - [Note](https://note.furyhawk.lol/): Notepad Online.
 - [pastebin](https://bin.furyhawk.lol/): Pastebin.
-- [Home server](https://github.com/furyhawk/cloudy): Build for ARM64 platform
+- [Home server](https://github.com/furyhawk/cloudy): Build for ARM64/x86 platform
 
 ## Requirements
-- Docker Compose
-- Build for ARM64/x86 platform
+- Docker Engine with the Docker Compose plugin (`docker compose`)
+- `make`, `git`, `tar`, `scp`, and SSH access for remote Swarm deploys (`SWARM_HOST=root@<manager>`)
+- Optional: Docker Swarm (`docker stack`), Ansible, and Helm/kubectl for the Proxmox and Kubernetes paths
+- ARM64/x86_64 compatible images
+
+## Configuration
+
+### Compose / local environment (`.env.example`)
+[`.env.example`](.env.example) documents the variables used by [compose.yml](compose.yml) and the included Compose files:
+
+- **Runtime and dashboard**: `PUID`, `PGID`, `TZ`, `LOG_LEVEL`, `NETWORK`, `HOST`, `HOSTNAME`, `DOMAINNAME`, `MEDIADIR`, `DASHBOARD_HOST`, `CERT_PATH`, `ACME_PATH`, `COMPOSE_PORT_HTTP`, `COMPOSE_PORT_HTTPS`
+- **Streamlit apps**: `FIN_LOCATION`, `STREAMLIT_FIN_SERVER_PORT`, `BAI_LOCATION`, `STREAMLIT_BAI_SERVER_PORT`, `GROQ_API_KEY`
+- **OSRM**: `OSRM_ALGORITHM`, `OSRM_THREADS`, `OSRM_PORT`, `OSRM_PROFILE`, `OSRM_MAP_NAME`, `OSRM_GEOFABRIK_PATH`, `OSRM_NOTIFY_FILEPATH`
+- **Databases and storage**: `MYSQL_*`, `POSTGRES_*`, `PGADMIN_*`, `DATABASE__*`, `MINIO_*`, `NEO4J_PASSWORD`, `SECURITY__*`
+- **Authentik**: `AUTHENTIK_SECRET_KEY`, SMTP settings (`AUTHENTIK_EMAIL__*`), `AUTHENTIK_TOKEN`, `AUTHENTIK_ERROR_REPORTING__ENABLED`
+- **CrowdSec and Traefik**: `CROWDSEC_LAPI_KEY`, `CROWDSEC_BOUNCER_KEY`, optional `CROWDSEC_ENROLL_*`, and `TRAEFIK_HTTPS_MIDDLEWARES`
+- **SearXNG and LibreChat**: `SEARXNG_SECRET` plus the LibreChat server, provider, search, moderation, user, and OAuth variables documented in `.env.example`
+
+Copy and edit the file before starting Compose:
+
+```bash
+cp .env.example ./compose/.env    # used by compose/apps.yml and compose/deploy-authentik.yml
+cp .env.example ~/config/.env     # mounted by LibreChat
+```
+
+Replace placeholder values (`change-me`, `12345678`, `user_provided`, `example.lol`, etc.) with real values. Generate secrets with `openssl rand -base64 32` or `htpasswd -nbB user password` (for `HASHED_PASSWORD`), and never commit `.env` files.
+
+### Swarm environment
+Swarm deployments use a shared file plus one file per environment:
+
+- [`swarm/env/common.env.example`](swarm/env/common.env.example) — non-secret defaults (`TZ`, `PUID`, `PGID`, `LOG_LEVEL`, `NETWORK`, `TRAEFIK_VERSION`, `APP_UID`, `APP_GID`)
+- [`swarm/env/dev.env.example`](swarm/env/dev.env.example) — dev domain, DNS-01 credentials, database hosts, trusted proxies
+- [`swarm/env/prod.env.example`](swarm/env/prod.env.example) — production equivalents
+
+Create the gitignored env files (keep them `0600`) and pass `ENV` to make targets:
+
+```bash
+cp swarm/env/common.env.example swarm/env/common.env
+cp swarm/env/dev.env.example swarm/env/dev.env
+make deploy-stack ENV=dev STACK=apps SWARM_HOST=root@192.168.50.241
+```
+
+Use `tasks.<service>` names for container-to-container connections: Swarm VIP/IPVS is not available in unprivileged Proxmox LXCs. Legacy `swarm/.env` is used as a fallback when the env file is missing.
 
 ## Production Deployment
 1. `git clone https://github.com/furyhawk/cloudy.git`
@@ -30,19 +70,43 @@ This simple project uses Traefik as a reverse proxy to a Streamlit application a
 7. `mkdir ~/st-sync` syncthing folder.
 8. `mkdir ~/site` public site folder.
 9. `mkdir ./compose/config` to store config.
-10. `cp .env.example ./compose/.env && cp .env ~/config/.env`
+10. `cp .env.example ./compose/.env && cp .env.example ~/config/.env`
 11. `cp ./compose/config/conf.php ~/config/conf.php`
 12. `cp usersfile.example ./compose/usersfile`
 13. `make serve`
 
 ## Docker Swarm Deployment
-```
+The `core` stack creates the `traefik-public` overlay network; prepare the Swarm env files first (see [Swarm environment](#swarm-environment)), then deploy:
+```bash
 docker swarm init
-docker network create -d overlay --attachable traefik-public
-make deploy-core
-
+make deploy-core ENV=prod SWARM_HOST=root@192.168.50.250
 docker service logs core_traefik --details
 ```
+
+Active production stacks (`make deploy-all ENV=prod SWARM_HOST=root@192.168.50.250` deploys them in order):
+
+| Stack | File | Services / hostnames |
+| --- | --- | --- |
+| `core` | `swarm/core.yml` | Traefik edge, swarm-cronjob, gantry (`dashboard.<domain>`) |
+| `crowdsec` | `swarm/crowdsec.yml` | CrowdSec LAPI, socket-proxy, Traefik bouncer |
+| `services` | `swarm/services.yml` | API, Postgres, RustFS/S3 (`s3`, `storage`, `minio`, `drive`), OSRM, Dozzle (`log`), `whoami` |
+| `authentik` | `swarm/authentik.yml` | SSO server/worker (`authentik.<domain>`) |
+| `apps` | `swarm/apps.yml` | Jellyfin (`media`), PrivateBin (`bin`/`paste`), Heynote (`note`/`n`), CheatSheets (`cheat`), Meshtastic (`mesh`), Streamlit (`fin`/`bai`), stockbot (`stock`), Adminer (`dbadmin`), site (`blog`/`resume`/apex) |
+| `nextcloud` | `swarm/nextcloud.yml` | Nextcloud + Postgres/Redis (`cloud.<domain>`) |
+| `docmost` | `swarm/docmost.yml` | Docmost wiki + Redis (`doc.<domain>`) |
+| `emqx` | `swarm/emqx.yml` | MQTT broker + MQTTX (`mqtt`, `broker`, `mqttx.<domain>`) |
+| `forgejo` | `swarm/forgejo.yml` | Forgejo git forge (`forge.<domain>`) |
+| `homeassistant` | `swarm/homeassistant.yml` | Home Assistant (`ha.<domain>`) |
+| `monitoring` | `swarm/prometheus-grafana.yml` | Prometheus, Grafana, Blackbox exporter (`prometheus`, `grafana.<domain>`) |
+| `nodepad` | `swarm/nodepad.yml` | Locally built Next.js notepad (`pad.<domain>`) |
+| `openwebui` | `swarm/openwebui.yml` | Open WebUI + Ollama + ChromaDB (`bot.<domain>`) |
+| `portainer` | `swarm/portainer.yml` | Portainer CE + agents (`portainer`, `port.<domain>`) |
+| `searxng` | `swarm/searxng.yml` | SearXNG + Valkey (`search.<domain>`) |
+| `secondary` | `swarm/secondary.yml` | Glance (`home`), CyberChef (`cook`), LibreSpeed (`speed`), Linx (`linx`), Wetty (`terminal`), Whisper (`whisper`) |
+| `wekan` | `swarm/wekan.yml` | WeKan + FerretDB (`board.<domain>`) |
+| `cinder` | `swarm/cinder.yml` | Cinder app (`cinder.<domain>`) |
+
+Additional optional stack files live in `swarm/` (for example `adguardhome`, `esphome`, `ghost`, `gitea`, `librechat`, `mailserver`, `outline`, `seafile`, `semaphore`, `thelounge`, standalone `grafana`/`prometheus`, and legacy `swarmpit`/`swarmprom`). Deploy any of them with `make deploy-<stack> ENV=<env> SWARM_HOST=root@<manager>` or `make deploy-stack STACK=<stack>`.
 
 Stack lifecycle and maintenance targets (set `SWARM_HOST=root@<manager>` to run over SSH, or leave unset to use the local Docker CLI / `DOCKER_CONTEXT`):
 ```bash
@@ -115,7 +179,8 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
    PVE_HOST=root@192.168.50.210 ./scripts/create-lxc-proxmox.sh --prod-worker
    cp swarm/env/prod.env.example swarm/env/prod.env
    make bootstrap ENV=prod
-   make deploy-core ENV=prod DOCKER_CONTEXT=cloudy-prod EDGE_HOST=root@192.168.50.250
+   make sync-env ENV=prod SWARM_HOST=root@192.168.50.250
+   make deploy-core ENV=prod SWARM_HOST=root@192.168.50.250
    ```
 
 ### Production migration status (completed)
@@ -134,8 +199,10 @@ All `make deploy-<stack>` and `deploy-stack` targets now share the same env/cont
 
 ## CrowdSec Runbook (Swarm + Traefik)
 
+All `make` targets below honor `ENV` and `SWARM_HOST` (for example `ENV=prod SWARM_HOST=root@192.168.50.250`).
+
 ### 1) Set keys in swarm env
-In `swarm/.env`, set:
+In `swarm/env/$(ENV).env` (or the legacy fallback `swarm/.env`), set:
 
 ```env
 CROWDSEC_LAPI_KEY=<openssl rand -base64 32>
@@ -191,7 +258,7 @@ docker exec -it $(docker ps --filter label=com.docker.swarm.service.name=crowdse
 
 ### 7) Optional: enable CrowdSec Console (web UI)
 1. Open https://app.crowdsec.net and create/get an enrollment key for this instance.
-2. In `swarm/.env`, set:
+2. In `swarm/env/$(ENV).env` (or the legacy fallback `swarm/.env`), set:
 
 ```env
 CROWDSEC_ENROLL_KEY=<paste_enroll_key_from_console>
@@ -221,7 +288,7 @@ docker exec -it $(docker ps --filter label=com.docker.swarm.service.name=crowdse
 
 If an older deployment is crash-looping with
 `cscli console enroll: ... API error: Forbidden`, remove `CROWDSEC_ENROLL_KEY` from
-`swarm/.env` (and from the shell running `make`) and run `make deploy-crowdsec`.
+the active env file (`swarm/env/$(ENV).env` or `swarm/.env`) and from the shell running `make`, then run `make deploy-crowdsec`.
 
 ### Tuning: trusted IPs and ban length
 `make setup-crowdsec` syncs two extra files to the host and `swarm/crowdsec.yml`
@@ -268,13 +335,13 @@ Remove the stack and disable the middleware together:
 
 ```bash
 make remove-crowdsec
-# in swarm/.env
+# in the active env file (swarm/env/$(ENV).env or swarm/.env)
 TRAEFIK_HTTPS_MIDDLEWARES=
 make deploy-core
 ```
 
-Re-enable by setting `TRAEFIK_HTTPS_MIDDLEWARES=crowdsec-bouncer@swarm` in `swarm/.env`
-and redeploying core after the bouncer is registered.
+Re-enable by setting `TRAEFIK_HTTPS_MIDDLEWARES=crowdsec-bouncer@swarm` in the
+active env file and redeploying core after the bouncer is registered.
 
 ### Notes:
 ```yaml
