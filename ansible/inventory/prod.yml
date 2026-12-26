@@ -26,7 +26,6 @@ all:
             jellyfin.jellyfin_config: "true"
             open_webui.open_webui: "true"
             portainer.portainer-data: "true"
-            docmost.docmost_redis_data: "true"
     swarm_workers:
       hosts:
         cloudy-prod-02:

@@ -11,9 +11,6 @@ x-swarm-update: &swarm-update
     delay: 5s
     order: stop-first
 
-volumes:
-  docmost_redis_data: {}
-
 networks:
   net:
     driver: overlay
@@ -70,11 +67,11 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
     restart: unless-stopped
     volumes:
-      - docmost_redis_data:/data
+      - /mnt/data/docmost_redis_data:/data
     networks:
       - net
     deploy:
       <<: *swarm-update
       placement:
         constraints:
-          - node.labels.docmost.docmost_redis_data == true
+          - node.labels.data == true
