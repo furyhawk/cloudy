@@ -123,7 +123,7 @@ Notes:
    - base packages, timezone, `deploy` SSH user + sudo, key-only SSH, hostname/Search domain
    - install Docker CE, write `/etc/docker/daemon.json` (bounded log driver, metrics), add deploy user to `docker` group
    - `docker swarm init --advertise-addr <node-ip>` on the manager; join token saved/secret-managed; workers run `docker swarm join`
-   - label nodes: `docker node update --label-add traefik-public.traefik-public-certificates=true`, `edge=true`, plus `role=app`, `data=true` where relevant
+   - label nodes: `docker node update --label-add traefik-public.traefik-public-certificates=true` for the edge, plus `data=true` and any per-volume placement labels on the stateful node
    - create overlay network `traefik-public` (`--attachable`, idempotent check before create)
    - create `/mnt/data` layout on the CephFS `mp0` (host path `/mnt/pve/cephfs/cloudy-<env>` already exists and is chowned for the unprivileged idmap) and copy Traefik dynamic config / acme file with correct owner/mode
 3. **Inventory**: `ansible/inventory/dev.yml`, `ansible/inventory/prod.yml` with `ansible_host`, `swarm_role`, `swarm_labels`.
@@ -256,7 +256,7 @@ Rules of thumb:
 3. Allow Swarm traffic between LXC IPs on the Proxmox firewall: TCP 2377, TCP/UDP 7946, UDP 4789; ensure host has `vxlan`/`br_netfilter`/`ip_forward`.
 4. Stateless stacks scale automatically (`deploy.replicas > 1`, `update_config` start-first/rollback); Traefik discovers new tasks through the Swarm provider.
 
-Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.placement.constraints` accordingly.
+Placement labels: `traefik-public.traefik-public-certificates=true` for Traefik, `data=true` plus volume-specific labels for stateful workloads; use `deploy.placement.constraints` accordingly. Unused labels/constraints were removed after migration.
 
 ### Production on another Proxmox LXC node
 
@@ -308,7 +308,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 - **Final sync/rollback:** both Docker daemons stopped for final `rsync -aHAX --numeric-ids --delete` of `/mnt/data` and the 21 named volumes; excluded new-prod config fixes (`/mnt/data/traefik/`, `/mnt/data/config/conf.php`, `/mnt/data/prometheus/prometheus.yml`, nextcloud `config/config.php`). Old CT 906 remains stopped with all old data; rollback is stop CT 250, delete `net1`, start CT 906.
 - **Validation:** 53/53 hostnames match pre-cutover HTTP status via `.220` and WAN IP; Prometheus targets (`crowdsec`, `prometheus`, `traefik`) up; Nextcloud `occ status` clean; Authentik server/worker healthy; `services_api_server` handled MQTT sensor POSTs after cutover.
 - **LAN DNS split-horizon:** both Pi-holes (`.155`, `.240`) now manage `address=/furyhawk.lol/192.168.50.250` alongside `address=/dev.furyhawk.lol/192.168.50.241` via `ansible/Playbooks/pihole.yml`; LAN clients resolve prod hostnames directly to the new edge while public DNS still points at the WAN IP.
-- **Swarm hardening applied:** all prod stacks carry `x-swarm-update` update/rollback policy; `services_api_server` waits for `tasks.postgres_db` and has a healthcheck; `monitoring` runs `blackbox-exporter` with 14 HTTP probes + Postgres TCP probe (18 Prometheus targets green).
+- **Swarm hardening applied:** all prod stacks carry `x-swarm-update` update/rollback policy; `services_api_server` waits for `tasks.postgres_db` and has a healthcheck; `monitoring` runs `blackbox-exporter` with 14 HTTP probes + Postgres TCP probe (18 Prometheus targets green). Unused labels/constraints (`edge`, `role`, `searxng.*` labels; Portainer manager constraint; Blackbox manager constraint) were cleaned up.
 
 ## Files to add/change
 

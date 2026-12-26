@@ -40,7 +40,6 @@ services:
       <<: *swarm-update
       placement:
         constraints:
-          - node.role == manager
           - node.labels.portainer.portainer-data == true
       labels:
         - traefik.enable=true

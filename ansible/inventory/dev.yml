@@ -41,8 +41,5 @@ all:
           swarm_advertise_addr: 192.168.50.241
           swarm_node_labels:
             traefik-public.traefik-public-certificates: "true"
-            edge: "true"
-            role: manager
-            data: "true"
     swarm_workers:
       hosts: {}

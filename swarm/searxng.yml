@@ -43,10 +43,6 @@ services:
         max-file: "1"
     networks:
       - searxng
-    # deploy:
-    #   placement:
-    #     constraints:
-    #       - node.labels.searxng.redis == true
     deploy:
       <<: *swarm-update
 
@@ -83,9 +79,6 @@ services:
       - traefik-public
     deploy:
       <<: *swarm-update
-      # placement:
-      #   constraints:
-      #     - node.labels.searxng.searxng_data == true
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
