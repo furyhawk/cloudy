@@ -19,7 +19,7 @@ Host the repo's Docker Swarm stacks (starting from [swarm/core.yml](../swarm/cor
 - `LOCALDOMAIN` is a `.local` (mDNS) name; `.local` is reserved for mDNS and is poor for a routed dev domain.
 - [swarm/adguardhome.yml](../swarm/adguardhome.yml) runs DNS inside Swarm and expects a Traefik `dns` entrypoint that is commented out in core.yml. DNS must not depend on the Docker/Swarm edge it serves.
 - A Pi-hole already exists on the LAN at `192.168.50.155` (Traefik file route `pihole.furyhawk.lol` in [swarm/traefik/services.yml](../swarm/traefik/services.yml)); it is the natural place for local wildcard DNS.
-- Existing Proxmox hosts: proxmox00 `192.168.50.210`, proxmox01 `192.168.50.211`; LAN `192.168.50.0/24`; OPNsense firewall/router (DHCP can stay here); Proxmox server `cloudy.local` `192.168.50.220`.
+- Proxmox cluster `norfolk` (quorate): `dc00` `192.168.50.210`, `dc09` `192.168.50.209`, `dc10` `192.168.50.211`; root SSH to `dc10` via `root@dc10.lan`; LAN `192.168.50.0/24`; OPNsense firewall/router (DHCP can stay here). The current `cloudy.local` `192.168.50.220` host is LXC `906` (`swarm`) on `dc10`, rootfs `ceph_pool`.
 - [scripts/create-k8s-proxmox.sh](../scripts/create-k8s-proxmox.sh) is the existing precedent for Proxmox provisioning over SSH.
 - Ansible inventory/playbooks exist under [ansible/](../ansible).
 
@@ -63,7 +63,7 @@ Scale-out is horizontal: add an unprivileged LXC on another Proxmox node, run th
 | TLS dev | Let's Encrypt **DNS-01** via DNS provider token (recommended when internet + API token available); fallback: local step-ca ACME | DNS-01 works even though dev A records point at private IPs. LE HTTP-01/TLS-ALPN cannot validate private-only names. |
 | TLS prod | LE DNS-01 (per-host by default, wildcard optional) or HTTP-01/TLS-ALPN for public names; same resolver name `le` | Existing router labels need no change; DNS-01 also covers internal-only names. |
 | Cert storage | Bind mount `/mnt/data/traefik/acme.json` (0600) instead of named volume | Survives LXC rebuild, backed up with data; single writer per cluster. |
-| Storage | **Ceph in Proxmox**: LXC rootfs on Ceph RBD (`ceph` storage, HA-capable); `/mnt/data` via Proxmox `mp0` bind mount from CephFS (`/mnt/pve/cephfs/cloudy-<env>`, `backup=0`); `/var/lib/docker` stays on the CT rootfs (RBD block device), not on CephFS | RBD rootfs gives snapshots, live migration and Proxmox HA; CephFS shares `/mnt/data` across nodes; overlay2/data-root must not use CephFS/NFS as its backing store. |
+| Storage | **Ceph in Proxmox**: LXC rootfs on Ceph RBD (`ceph_pool` storage, HA-capable); `/mnt/data` via Proxmox `mp0` bind mount from CephFS (`/mnt/pve/cephfs/cloudy-<env>`, `backup=0`); `/var/lib/docker` stays on the CT rootfs (RBD block device), not on CephFS | RBD rootfs gives snapshots, live migration and Proxmox HA; CephFS shares `/mnt/data` across nodes; overlay2/data-root must not use CephFS/NFS as its backing store. |
 | Config | Per-environment env files (`swarm/env/*.env`, gitignored values + `.example`), explicit vars, no shell-profile dependency | Same behavior from workstation, CI and LXC; secrets can be SOPS-encrypted or injected by CI. |
 | Deploy | Docker context over SSH (or CI job) + `stack deploy`; no `git pull` on target; pin images and add rolling update config | Reproducible deploys; target nodes stay cattle. |
 | IaC | OpenTofu (`bpg/proxmox`) for LXC provisioning + Ansible for container bootstrap/config + Makefile for stacks; script fallback `scripts/create-lxc-proxmox.sh` if Tofu is too heavy | Declarative, repeatable across Proxmox nodes and environments. |
@@ -90,7 +90,7 @@ unprivileged: 1
 features: nesting=1,keyctl=1
 onboot: 1
 ostype: debian
-rootfs: ceph:vm-241-disk-0,size=64G
+rootfs: ceph_pool:vm-241-disk-0,size=64G
 mp0: /mnt/pve/cephfs/cloudy-dev,mp=/mnt/data,backup=0
 net0: name=eth0,bridge=vmbr0,ip=192.168.50.241/24,gw=192.168.50.1,type=veth
 nameserver: 192.168.50.240
@@ -99,7 +99,7 @@ searchdomain: dev.furyhawk.lol
 
 Notes:
 
-- Storage IDs: `ceph` (RBD pool) and `cephfs` (CephFS, mounted at `/mnt/pve/cephfs`) are the conventional Proxmox names — substitute the IDs from `pvesm status` if they differ.
+- Storage IDs: the cluster's RBD storage is `ceph_pool` (pool `ceph_pool`, content `images,rootdir`). CephFS filesystem `cephfs` exists (`cephfs_data`/`cephfs_metadata`) but is not yet a Proxmox storage: `/mnt/pve` is absent until you add it, e.g. `pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`, which mounts it at `/mnt/pve/cephfs`.
 - Keep `/var/lib/docker` on the CT rootfs (Ceph RBD block device; overlay2 is fine on RBD). Do not point Docker `data-root` at the CephFS `/mnt/data` mount (overlay2 over CephFS/NFS is unsupported/slow).
 - `nesting=1` enables Docker; `keyctl=1` is required for Docker 20.10+/Swarm keyrings in unprivileged LXC.
 - Only if Docker/Swarm logs permission/AppArmor errors, add the minimum fallback (`lxc.cgroup2.devices.allow: a`, or `lxc.apparmor.profile: unconfined`) and record why. Do not make LXCs privileged.
@@ -114,7 +114,7 @@ Notes:
 - Sysctl (`/etc/sysctl.d/99-cloudy.conf`): `net.ipv4.ip_forward=1`, `net.bridge.bridge-nf-call-iptables=1`, `fs.inotify.max_user_instances=1024`, `fs.inotify.max_user_watches=524288` (shared kernel; many containers exhaust inotify).
 - Proxmox firewall: default deny inbound; allow SSH from admin subnet; allow 80/443 from LAN to the edge LXC only; allow Swarm ports between Swarm LXC IPs (TCP 2377, TCP/UDP 7946, UDP 4789); allow DNS 53 TCP/UDP from LAN to the Pi-hole IP (`.155` if reusing the existing Pi-hole, otherwise the new LXC).
 - Proxmox Backup Server schedule for LXC rootfs (RBD); CephFS snapshots (or rsync/PBS) for `/mnt/data`; keep a pre-upgrade `pct snapshot`.
-- Ceph prerequisites (Ceph is already used in Proxmox): `ceph -s` HEALTH_OK; `ceph` RBD storage and `cephfs` storage active on every node in `pvesm status` with CephFS mounted at `/mnt/pve/cephfs`; CRUSH failure domain `host` with size 3/min_size 2 (size 2/min_size 1 acceptable only for a 2-node lab); 3 MONs or a tiebreaker (a 2-node Ceph cluster cannot form quorum after one node fails).
+- Ceph prerequisites (Ceph is already used in Proxmox): `ceph -s` HEALTH_OK (currently HEALTH_WARN: insecure key types, older daemons); `ceph_pool` RBD storage active on every node in `pvesm status`; CephFS registered and mounted at `/mnt/pve/cephfs` (only 1 MDS on `dc10` today — add a standby on another node for HA); CRUSH failure domain is `host` but `ceph_pool` is size 2/min_size 2, which loses writability when one replica is gone — use size 3/min_size 2 before relying on Proxmox HA; 3 MONs (dc00, dc09, dc10) are already in quorum.
 
 ## Provisioning and bootstrap (IaC)
 
@@ -256,7 +256,7 @@ Rules of thumb:
 
 ### Add a node (same environment Swarm)
 
-1. Provision an unprivileged LXC on another Proxmox node (a Ceph node with `ceph`/`cephfs` active), same VLAN/L2, static IP, `nesting=1,keyctl=1`, rootfs on `ceph`, `mp0` the same CephFS path `/mnt/pve/cephfs/cloudy-<env>` (if stateful/workload needs it).
+1. Provision an unprivileged LXC on another Proxmox node (a Ceph node with `ceph_pool` and CephFS mounted), same VLAN/L2, static IP, `nesting=1,keyctl=1`, rootfs on `ceph_pool`, `mp0` the same CephFS path `/mnt/pve/cephfs/cloudy-<env>` (if stateful/workload needs it).
 2. Ansible bootstrap installs Docker + joins Swarm using the join token (secret-managed) and applies node labels.
 3. Allow Swarm traffic between LXC IPs on the Proxmox firewall: TCP 2377, TCP/UDP 7946, UDP 4789; ensure host has `vxlan`/`br_netfilter`/`ip_forward`.
 4. Stateless stacks scale automatically (`deploy.replicas > 1`, `update_config` start-first/rollback); Traefik discovers new tasks through the Swarm provider.
@@ -310,7 +310,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 
 | File | Action | Details |
 | --- | --- | --- |
-| `scripts/create-lxc-proxmox.sh` | **New (done)** | Idempotent `pct` provisioner with profiles `pihole`, `dev`, `dev-worker`, `prod-manager`, `prod-worker`; Ceph defaults (`ceph` RBD rootfs, `/mnt/pve/cephfs/cloudy-<env>` data mount) with a CephFS-mount guard; OpenTofu `bpg/proxmox` remains an optional future replacement |
+| `scripts/create-lxc-proxmox.sh` | **New (done)** | Idempotent `pct` provisioner with profiles `pihole`, `dev`, `dev-worker`, `prod-manager`, `prod-worker`; Ceph defaults (`ceph_pool` RBD rootfs, `/mnt/pve/cephfs/cloudy-<env>` data mount) with a CephFS-mount guard; OpenTofu `bpg/proxmox` remains an optional future replacement |
 | `ansible/Playbooks/proxmox-lxc.yml` | **New (done)** | Bootstrap, Docker install, Swarm init/join, labels, mounts, config copy |
 | `ansible/Playbooks/pihole.yml`, `ansible/Playbooks/templates/99-cloudy.conf.j2` | **New (done)** | Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/{{ edge_ip }}` (applied to `.155` or the `pihole` LXC) |
 | `ansible/Playbooks/templates/docker-daemon.json.j2` | **New (done)** | Docker log rotation / daemon defaults |
@@ -326,7 +326,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 
 ## Verification
 
-- LXC/config: `pct config <vmid>` (rootfs on `ceph`, `mp0` `/mnt/data` on CephFS), `pvesm status` (`ceph` + `cephfs` active), `ceph -s` HEALTH_OK, inside CT `systemd-detect-virt` -> `lxc`, `findmnt /mnt/data` shows Ceph, `docker info`, `docker node ls`, `docker service ls`.
+- LXC/config: `pct config <vmid>` (rootfs on `ceph_pool`, `mp0` `/mnt/data` on CephFS), `pvesm status` (`ceph_pool` + `cephfs` active), `ceph -s` HEALTH_OK, inside CT `systemd-detect-virt` -> `lxc`, `findmnt /mnt/data` shows Ceph, `docker info`, `docker node ls`, `docker service ls`.
 - DNS: `dig +short app.dev.furyhawk.lol @192.168.50.155` (or the new Pi-hole IP), `dig +short dev.furyhawk.lol @192.168.50.155`, `dig AAAA app.dev.furyhawk.lol @192.168.50.155` (NODATA), `dig @192.168.50.155 example.com` (forwarding), `pihole status`, check `pihole-FTL`/dnsmasq logs for config errors, and confirm the DHCP client resolver.
 - TLS: `curl -skvI https://dashboard.dev.furyhawk.lol` (no `-k` once trusted), `openssl s_client -connect ... | openssl x509 -noout -issuer -dates`, verify renewal uses existing `acme.json` after restart.
 - Config: `set -a; . swarm/env/dev.env; set +a; docker compose -f swarm/core.yml config` (review interpolation; Swarm-only keys warn in compose, that's expected).
@@ -341,7 +341,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 - LXC + Docker Swarm quirks: host kernel modules/sysctls are shared with Proxmox; missing `vxlan`/`br_netfilter`/inotify limits break multi-node overlay. Keep an LXC→VM fallback if kernel isolation is ever needed.
 - Unprivileged UID mapping (`100000+uid`) trips up bind mounts; document and verify ownership for `/mnt/data`.
 - Swarm volumes are node-local; multi-node portability requires CephFS bind mounts (under `/mnt/data`) or an external stateful LXC on Ceph RBD.
-- Ceph is the storage underlay: confirm `ceph`/`cephfs` are active and HEALTH_OK before provisioning; a Ceph outage takes down all LXC rootfs and `/mnt/data`. Never point Docker `data-root`/overlay2 directly at CephFS.
+- Ceph is the storage underlay: confirm `ceph_pool` and the CephFS storage are active and HEALTH_OK before provisioning; a Ceph outage takes down all LXC rootfs and `/mnt/data`. Never point Docker `data-root`/overlay2 directly at CephFS.
 - DNS is a single point of failure unless paired (OPNsense Unbound or second Pi-hole with the same wildcard); keep it out of Docker. Pi-hole wildcard support is a dnsmasq line, not a UI field; Pi-hole v6 moved/broke old custom dnsmasq directory behavior (`misc.etc_dnsmasq_d` / `misc.dnsmasq_lines`), and Pi-hole DNS blocklists can block app dependencies — allowlist as needed.
 - ACME: wildcard requires DNS-01; LE HTTP-01/TLS-ALPN cannot validate private names; rate limits favor one wildcard cert per env; single-writer `acme.json`.
 - Docker socket is root-equivalent; treat Traefik host access accordingly and avoid exposing it in prod.
@@ -353,5 +353,5 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 - Dev TLS: LE DNS-01 via Namecheap API (default, requires API eligibility + IPv4 egress whitelist) vs local step-ca (no Namecheap dependency).
 - Prod domain: `furyhawk.lol` (default) vs a dedicated `prod.furyhawk.lol`.
 - Prod cluster: separate Swarm (default) vs joining prod LXC to the existing Swarm with `env` labels.
-- Shared storage: decided — Ceph is in use in Proxmox: RBD (`ceph`) for LXC rootfs, CephFS (`cephfs`, `/mnt/pve/cephfs`) for `/mnt/data`. Confirm the storage IDs, replica size/min_size, and whether dev rootfs uses Ceph or local-lvm to save capacity.
+- Shared storage: decided — Ceph is in use in Proxmox: RBD (`ceph_pool`) for LXC rootfs, CephFS (`cephfs`, `/mnt/pve/cephfs`) for `/mnt/data`. Still confirm whether to register CephFS as a Proxmox storage, raise `ceph_pool` to size 3/min_size 2 and add a standby MDS for HA, and whether dev rootfs uses Ceph or local-lvm to save capacity.
 - Current `192.168.50.220` host: already an LXC (backup/restore path) vs VM/bare metal (fresh rebuild + data copy).

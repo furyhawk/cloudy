@@ -52,7 +52,7 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
    PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --pihole
    PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --dev
    ```
-   LXCs default to a Ceph RBD rootfs (`DISK_STORAGE=ceph`) and a CephFS `/mnt/data` mount (`DATA_PATH=/mnt/pve/cephfs/cloudy-<env>`); confirm `ceph` and `cephfs` are active in `pvesm status` on the target Proxmox node, or override both variables (e.g. `DISK_STORAGE=local-lvm` and a local `DATA_PATH`). After provisioning, `chown 100000:100000` the CephFS env directory for the unprivileged container idmap.
+   LXCs default to a Ceph RBD rootfs (`DISK_STORAGE=ceph_pool`) and a CephFS `/mnt/data` mount (`DATA_PATH=/mnt/pve/cephfs/cloudy-<env>`). Confirm `ceph_pool` is active in `pvesm status`, and register CephFS as a Proxmox storage first (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) so `/mnt/pve/cephfs` exists; override `DISK_STORAGE`/`DATA_PATH` for other storage. After provisioning, `chown 100000:100000` the CephFS env directory for the unprivileged container idmap.
 2. Configure the Pi-hole wildcard (`*.dev.furyhawk.lol -> 192.168.50.241`) and confirm the inventory host/vars in `ansible/inventory/dev.yml`:
    ```bash
    make pihole ENV=dev

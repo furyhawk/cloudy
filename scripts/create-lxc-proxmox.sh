@@ -17,7 +17,7 @@
 #
 # Requirements:
 #   - Proxmox VE 8.x (pct, pvesm, pveam)
-#   - Ceph RBD storage (`ceph`) and a mounted CephFS storage (`cephfs`, usually
+#   - Ceph RBD storage (`ceph_pool`) and a mounted CephFS storage (`cephfs`, usually
 #     /mnt/pve/cephfs) for the default rootfs and /mnt/data mounts
 #   - SSH access to the Proxmox host when PVE_HOST is used
 #   - an SSH key pair; the public key is installed for root in the container
@@ -57,7 +57,7 @@ SEARCHDOMAIN="${SEARCHDOMAIN:-}"
 CORES="${CORES:-}"
 MEMORY_MB="${MEMORY_MB:-}"
 SWAP_MB="${SWAP_MB:-0}"
-DISK_STORAGE="${DISK_STORAGE:-ceph}"         # Proxmox storage for the rootfs (ceph RBD, or local-lvm)
+DISK_STORAGE="${DISK_STORAGE:-ceph_pool}"    # Proxmox storage for the rootfs (ceph_pool RBD, or local-lvm)
 DISK_SIZE="${DISK_SIZE:-}"                   # GiB
 FEATURES="${FEATURES:-}"
 DATA_PATH="${DATA_PATH:-}"                   # CephFS host path (e.g. /mnt/pve/cephfs/cloudy-dev) or Proxmox volume for /mnt/data
@@ -102,7 +102,7 @@ Environment (all optional; profile defaults are applied when unset):
   NAMESERVER=192.168.50.1      DNS server configured in the container (default: gateway)
   SEARCHDOMAIN=dev.furyhawk.lol
   CORES=4 MEMORY_MB=12288 SWAP_MB=0 DISK_SIZE=64
-  DISK_STORAGE=ceph            Proxmox storage for the rootfs (ceph RBD; local-lvm for SSD)
+  DISK_STORAGE=ceph_pool       Proxmox storage for the rootfs (RBD; local-lvm for SSD)
   BRIDGE=vmbr0 VLAN_TAG=       Network settings
   FEATURES=nesting=1,keyctl=1  LXC features (Docker profiles)
   DATA_PATH=/mnt/pve/cephfs/cloudy-dev
@@ -250,7 +250,7 @@ check_proxmox() {
   [[ -d /etc/pve ]] || die "/etc/pve not found - this does not look like Proxmox VE"
   if command -v pvesm >/dev/null 2>&1; then
     pvesm status --storage "$DISK_STORAGE" >/dev/null 2>&1 ||
-      die "storage '${DISK_STORAGE}' is not available (set DISK_STORAGE, e.g. ceph or local-lvm)"
+      die "storage '${DISK_STORAGE}' is not available (set DISK_STORAGE, e.g. ceph_pool or local-lvm)"
   fi
 }
 

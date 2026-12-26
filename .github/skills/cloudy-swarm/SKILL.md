@@ -5,15 +5,44 @@ description: Inspect, debug, and deploy this repository's Docker Swarm stacks on
 
 # Cloudy Swarm Host
 
-This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.168.50.220`, user `user`) and is managed over SSH.
+This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.168.50.220`, user `user`) and is managed over SSH. That host is LXC `906` (`swarm`) on Proxmox node `dc10`.
 
 ## Connection and layout
 
-- SSH into the host: `ssh cloudy.local`
+- SSH into the Swarm host: `ssh cloudy.local`
+- SSH into the Proxmox host: `ssh root@dc10.lan` (`dc10`, `192.168.50.211`)
 - Repository checkout on the host: `~/cloudy`
 - Stack interpolation environment: `~/cloudy/swarm/.env`
 - Host `/var/lib/docker` requires root, so use throwaway containers to read volumes and databases.
 - No temporary files or helpers need to stay on the host after debugging.
+
+## Proxmox and Ceph layout
+
+- Proxmox cluster `norfolk` (quorate): `dc00` `192.168.50.210`, `dc09` `192.168.50.209`, `dc10` `192.168.50.211`.
+- Storages (`pvesm status`): `ceph_pool` (RBD, content `images,rootdir` — the default rootfs storage), `local` (dir: templates/ISO/backup), `local-lvm` (lvmthin on `dc00` and `dc10` only).
+- Ceph: 3 MONs (`dc00`, `dc09`, `dc10`), active MGR and MDS on `dc10`, 5 OSDs (3 on `dc10`, 1 on `dc00`, 1 on `dc09`). `ceph -s` currently reports `HEALTH_WARN` (insecure key types, older daemons). CRUSH rule `replicated_rule` chooses by host; `ceph_pool` is size 2 / min_size 2.
+- CephFS `cephfs` exists (`cephfs_data` + `cephfs_metadata` pools) but is not registered as a Proxmox storage yet; `/mnt/pve` does not exist until it is added (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`, which mounts it at `/mnt/pve/cephfs`).
+- LXC `906` (`swarm`, running on `dc10`, `192.168.50.220`): Alpine, unprivileged, 6 cores / 23 GiB RAM, rootfs `ceph_pool:vm-906-disk-0` (258G), `mp1: /mnt/media` (CIFS share at `/var/media`).
+- LXC `105` (`nfs`, stopped on `dc10`, `192.168.50.225`): rootfs `ceph_pool:vm-105-disk-0`.
+
+Proxmox probes (read-only):
+
+```bash
+ssh root@dc10.lan 'pct list'
+ssh root@dc10.lan 'pct config 906'
+ssh root@dc10.lan 'pct exec 906 -- docker service ls'
+ssh root@dc10.lan 'pvesm status'
+ssh root@dc10.lan 'ceph -s && ceph osd tree'
+ssh root@dc10.lan 'pvesh get /cluster/status'
+```
+
+Provisioning LXCs for the migration uses the same SSH target:
+
+```bash
+PVE_HOST=root@dc10.lan ./scripts/create-lxc-proxmox.sh --dev
+```
+
+The script defaults to `DISK_STORAGE=ceph_pool`; `/mnt/data` expects a mounted CephFS under `/mnt/pve/...` (register CephFS as a Proxmox storage first, or override `DATA_PATH`).
 
 ## Deploying a changed stack file
 
