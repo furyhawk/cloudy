@@ -1,8 +1,8 @@
 # Prometheus configuration for the Swarm stack.
 # Mounted into the Prometheus container as a Docker config.
 global:
-  scrape_interval: 15s
-  evaluation_interval: 15s
+  scrape_interval: 30s
+  evaluation_interval: 30s
 
 scrape_configs:
   # Scrape Prometheus itself

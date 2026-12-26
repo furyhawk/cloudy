@@ -144,6 +144,10 @@ services:
       - "no-new-privileges:true"
     image: rustfs/rustfs:latest
     container_name: rustfs-server
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     expose:
       - "9000" # S3 API port
       - "9001" # Console port
@@ -157,15 +161,22 @@ services:
       - RUSTFS_ACCESS_KEY=${POSTGRES_USER}
       - RUSTFS_SECRET_KEY=${POSTGRES_PASSWORD}
       - RUSTFS_OBS_LOGGER_LEVEL=warn
-      - RUSTFS_OBS_LOG_DIRECTORY=/app/logs
       - RUSTFS_OBS_LOG_STDOUT_ENABLED=true
       - RUSTFS_UNSAFE_BYPASS_DISK_CHECK=${RUSTFS_UNSAFE_BYPASS_DISK_CHECK:-true}
-      - RUSTFS_SCANNER_CYCLE_MAX_DURATION_SECS=21600
+      # Keep background maintenance light on the shared CephFS data mount
+      - RUSTFS_SCANNER_SPEED=slowest
+      - RUSTFS_SCANNER_CYCLE=21600
+      - RUSTFS_SCANNER_CYCLE_MAX_DURATION_SECS=1800
+      - RUSTFS_SCANNER_MAX_CONCURRENT_SET_SCANS=1
+      - RUSTFS_SCANNER_MAX_CONCURRENT_DISK_SCANS=1
+      - RUSTFS_SCANNER_DISK_IO_BUDGET_IOPS=100
+      - RUSTFS_SCANNER_DISK_IO_BUDGET_BYTES_PER_SEC=8388608
+      - RUSTFS_CAPACITY_USE_MOUNT_USAGE=true
+      - RUSTFS_CAPACITY_SCHEDULED_INTERVAL=3600
       # - RUSTFS_TLS_PATH=/opt/tls
       # - RUSTFS_OBS_ENDPOINT=http://otel-collector:4318
     volumes:
       - /mnt/data/services_rustfs_data:/data
-      - /mnt/data/services_rustfs_logs:/app/logs
       # - rustfs_certs:/opt/tls # TLS configuration, you should create tls directory and put your tls files in it and then specify the path here
     networks:
       - traefik-public
@@ -188,6 +199,9 @@ services:
       #   required: false
     deploy:
       <<: *swarm-update
+      resources:
+        limits:
+          cpus: "1.0"
       placement:
         constraints:
           - node.labels.data == true
