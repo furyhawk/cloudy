@@ -86,7 +86,21 @@ ssh root@192.168.50.250 'cd /root/cloudy && set -a && . swarm/env/common.env && 
 
 For stack files changed in the repo that are already copied to `/root/cloudy/swarm/`, note validation: `cd /root/cloudy && set -a && . swarm/env/common.env && . swarm/env/prod.env && set +a && docker stack config --compose-file swarm/<stack>.yml >/dev/null`.
 
-Do not use `make deploy-<stack>` for an uncommitted edit: it runs `git pull` first.
+The makefile automates the same flow over SSH (works from the Mac without a local Docker CLI):
+
+```bash
+make validate-stack STACK=<stack> ENV=prod SWARM_HOST=root@192.168.50.250
+make update-stack STACK=<stack> ENV=prod SWARM_HOST=root@192.168.50.250
+make deploy-<stack> ENV=prod SWARM_HOST=root@192.168.50.250
+make status SWARM_HOST=root@192.168.50.250
+make logs STACK=<stack> SERVICE=<service> SINCE=10m SWARM_HOST=root@192.168.50.250
+make update-service STACK=<stack> SERVICE=<service> SWARM_HOST=root@192.168.50.250
+make rollback-service STACK=<stack> SERVICE=<service> SWARM_HOST=root@192.168.50.250
+make scale-service STACK=<stack> SERVICE=<service> REPLICAS=0 SWARM_HOST=root@192.168.50.250
+make backup-path BACKUP_PATH=/mnt/data/<dir> SWARM_HOST=root@192.168.50.250
+```
+
+Deploy/update targets deploy the current working tree and validate `docker stack config` first; `PULL=1` opts into `git pull`, `PRUNE=1` adds `--prune`. Copy env files with `make sync-env ENV=prod SWARM_HOST=root@192.168.50.250` if the host checkout does not have them yet.
 
 ## Production migration notes (completed)
 

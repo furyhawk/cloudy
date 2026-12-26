@@ -43,7 +43,8 @@
 - Proxmox LXC provision (dev): `PVE_HOST=root@dc10.lan ./scripts/create-lxc-proxmox.sh --dev`
 - Proxmox LXC bootstrap: `make bootstrap ENV=dev`
 - Proxmox Pi-hole DNS config: `make pihole ENV=dev`
-- Proxmox stack deploy: `make deploy-stack ENV=dev STACK=<stack> DOCKER_CONTEXT=cloudy-dev`
+- Proxmox stack deploy: `make deploy-stack ENV=dev STACK=<stack> SWARM_HOST=root@192.168.50.241` (or `DOCKER_CONTEXT=cloudy-dev` when a local Docker CLI is available)
+- Swarm stack update/maintenance: `make update-stack`, `make validate-stack`, `make status`, `make logs`, `make update-service`, `make rollback-service`, `make scale-service`, `make remove-stack`, `make deploy-all` (all honor `SWARM_HOST` and `ENV`)
 - Ansible RKE2 cluster bootstrap: `cd ansible/rke2 && ansible-playbook site.yaml -i inventory/hosts.ini --key-file ~/.ssh/id_rsa -K`
 
 ## Fast Debug Workflow

@@ -44,6 +44,24 @@ make deploy-core
 docker service logs core_traefik --details
 ```
 
+Stack lifecycle and maintenance targets (set `SWARM_HOST=root@<manager>` to run over SSH, or leave unset to use the local Docker CLI / `DOCKER_CONTEXT`):
+```bash
+make deploy-stack STACK=apps ENV=prod SWARM_HOST=root@192.168.50.250
+make update-stack STACK=apps ENV=prod SWARM_HOST=root@192.168.50.250
+make deploy-all ENV=prod SWARM_HOST=root@192.168.50.250
+make validate-stack STACK=apps ENV=prod SWARM_HOST=root@192.168.50.250
+make status SWARM_HOST=root@192.168.50.250
+make logs STACK=core SERVICE=traefik SINCE=10m SWARM_HOST=root@192.168.50.250
+make update-service STACK=core SERVICE=traefik SWARM_HOST=root@192.168.50.250
+make rollback-service STACK=core SERVICE=traefik SWARM_HOST=root@192.168.50.250
+make scale-service STACK=apps SERVICE=whoami REPLICAS=0 SWARM_HOST=root@192.168.50.250
+make remove-stack STACK=<stack> SWARM_HOST=root@192.168.50.250
+make prune-images SWARM_HOST=root@192.168.50.250
+make backup-volume VOLUME=<volume> SWARM_HOST=root@192.168.50.250
+make backup-path BACKUP_PATH=/mnt/data/<dir> SWARM_HOST=root@192.168.50.250
+```
+Deploy targets deploy the current working tree and validate `docker stack config` first; set `PULL=1` to run `git pull` before deploying and `PRUNE=1` to pass `--prune`. Remote deploys copy the stack file to `REMOTE_DIR` (`/root/cloudy` by default) and expect the stack env there (`make sync-env ENV=prod SWARM_HOST=root@192.168.50.250` copies it with `0600`).
+
 ## Proxmox LXC Deployment (Migration Path)
 Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 
@@ -71,13 +89,19 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
    make bootstrap ENV=dev
    ```
    The playbook disables the Debian template's Postfix (it binds port 25 and blocks Traefik's host-mode port 25). `traefik-public` is created by the `core` stack, not by bootstrap. The dev edge gets `swarm/traefik/dev_services.yml` (empty) via `traefik_dynamic_config_file` rather than `services.yml`: prod routers in `services.yml` each trigger a Namecheap DNS-01 challenge at Traefik startup and flood the API (`Too many requests` / `setHosts` 405 races).
-5. Deploy `core` from a workstation using a Docker context over SSH (this Mac has no Docker CLI, so either run it from a host that does, or copy `swarm/core.yml`, `swarm/env/common.env`, and `swarm/env/dev.env` to the LXC and run the same `docker stack deploy` there):
+5. Deploy `core` from a workstation. Over SSH directly (works from this Mac, which has no Docker CLI) or through a Docker context:
+   ```bash
+   make sync-env ENV=dev SWARM_HOST=root@192.168.50.241
+   make deploy-core ENV=dev SWARM_HOST=root@192.168.50.241
+   make deploy-stack ENV=dev STACK=services SWARM_HOST=root@192.168.50.241
+   ```
+   Or with a Docker context:
    ```bash
    docker context create cloudy-dev --docker "host=ssh://root@192.168.50.241"
    make deploy-core ENV=dev DOCKER_CONTEXT=cloudy-dev EDGE_HOST=root@192.168.50.241
    make deploy-stack ENV=dev STACK=services DOCKER_CONTEXT=cloudy-dev
    ```
-   Setting `EDGE_HOST` or `DOCKER_CONTEXT` skips the local `setup-traefik` copy; Ansible already placed `/mnt/data/config/traefik/services.yml` and `/mnt/data/traefik/acme.json`. Without either, the new targets still work locally and fall back to `swarm/.env` when no env file exists. Add any remaining stack-specific variables from `swarm/.env` to the new env file as you migrate each stack.
+   Setting `SWARM_HOST`, `EDGE_HOST`, or `DOCKER_CONTEXT` skips the local `setup-traefik` copy; Ansible already placed `/mnt/data/config/traefik/services.yml` and `/mnt/data/traefik/acme.json`. Without any of them, the targets work locally and fall back to `swarm/.env` when no env file exists. Add any remaining stack-specific variables from `swarm/.env` to the new env file as you migrate each stack.
 6. Validate:
    ```bash
    dig +short app.dev.furyhawk.lol @192.168.50.155
@@ -106,7 +130,7 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 - Cutover record/rollback details and prod runbooks are in [.github/skills/cloudy-swarm/SKILL.md](.github/skills/cloudy-swarm/SKILL.md).
 - See [plan/production-migration-after-action-report.md](plan/production-migration-after-action-report.md) for the after-action report and maintenance guide.
 
-The legacy `make deploy-<stack>` targets still use `swarm/.env` and the local Docker CLI; use `deploy-core` / `deploy-stack` with `ENV` and `DOCKER_CONTEXT` for the new LXC hosts.
+All `make deploy-<stack>` and `deploy-stack` targets now share the same env/context/SSH flow; use `ENV` plus `SWARM_HOST` (or `DOCKER_CONTEXT`) for the new LXC hosts. `make deploy-all ENV=prod SWARM_HOST=root@192.168.50.250` deploys the active production stacks in order.
 
 ## CrowdSec Runbook (Swarm + Traefik)
 
