@@ -17,6 +17,8 @@
 #
 # Requirements:
 #   - Proxmox VE 8.x (pct, pvesm, pveam)
+#   - Ceph RBD storage (`ceph`) and a mounted CephFS storage (`cephfs`, usually
+#     /mnt/pve/cephfs) for the default rootfs and /mnt/data mounts
 #   - SSH access to the Proxmox host when PVE_HOST is used
 #   - an SSH key pair; the public key is installed for root in the container
 
@@ -55,10 +57,10 @@ SEARCHDOMAIN="${SEARCHDOMAIN:-}"
 CORES="${CORES:-}"
 MEMORY_MB="${MEMORY_MB:-}"
 SWAP_MB="${SWAP_MB:-0}"
-DISK_STORAGE="${DISK_STORAGE:-local-lvm}"
+DISK_STORAGE="${DISK_STORAGE:-ceph}"         # Proxmox storage for the rootfs (ceph RBD, or local-lvm)
 DISK_SIZE="${DISK_SIZE:-}"                   # GiB
 FEATURES="${FEATURES:-}"
-DATA_PATH="${DATA_PATH:-}"                   # host path or Proxmox volume for /mnt/data
+DATA_PATH="${DATA_PATH:-}"                   # CephFS host path (e.g. /mnt/pve/cephfs/cloudy-dev) or Proxmox volume for /mnt/data
 TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
 TEMPLATE="${TEMPLATE:-}"
 TEMPLATE_SERIES="${TEMPLATE_SERIES:-debian-12-standard}"
@@ -100,11 +102,12 @@ Environment (all optional; profile defaults are applied when unset):
   NAMESERVER=192.168.50.1      DNS server configured in the container (default: gateway)
   SEARCHDOMAIN=dev.furyhawk.lol
   CORES=4 MEMORY_MB=12288 SWAP_MB=0 DISK_SIZE=64
-  DISK_STORAGE=local-lvm       Proxmox storage for the rootfs
+  DISK_STORAGE=ceph            Proxmox storage for the rootfs (ceph RBD; local-lvm for SSD)
   BRIDGE=vmbr0 VLAN_TAG=       Network settings
   FEATURES=nesting=1,keyctl=1  LXC features (Docker profiles)
-  DATA_PATH=/mnt/pve/nas/cloudy-dev
-                               Host dir (or volume) mounted at /mnt/data
+  DATA_PATH=/mnt/pve/cephfs/cloudy-dev
+                               CephFS host dir (or volume) mounted at /mnt/data;
+                               must be on a mounted CephFS (storage ID from pvesm status)
   TEMPLATE=local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
                                Existing LXC template (otherwise auto-downloaded)
   TEMPLATE_STORAGE=local TEMPLATE_SERIES=debian-12-standard
@@ -129,7 +132,7 @@ apply_profile() {
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
       SEARCHDOMAIN="${SEARCHDOMAIN:-dev.furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
-      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-dev}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-dev}"
       ;;
     dev-worker)
       VMID="${VMID:-242}" LXC_NAME="${LXC_NAME:-cloudy-dev-02}" LXC_IP="${LXC_IP:-${IP_PREFIX}.242}"
@@ -137,7 +140,7 @@ apply_profile() {
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
       SEARCHDOMAIN="${SEARCHDOMAIN:-dev.furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
-      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-dev}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-dev}"
       ;;
     prod-manager)
       VMID="${VMID:-250}" LXC_NAME="${LXC_NAME:-cloudy-prod-01}" LXC_IP="${LXC_IP:-${IP_PREFIX}.250}"
@@ -145,7 +148,7 @@ apply_profile() {
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
       SEARCHDOMAIN="${SEARCHDOMAIN:-furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
-      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-prod}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-prod}"
       ;;
     prod-worker)
       VMID="${VMID:-251}" LXC_NAME="${LXC_NAME:-cloudy-prod-02}" LXC_IP="${LXC_IP:-${IP_PREFIX}.251}"
@@ -153,7 +156,7 @@ apply_profile() {
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
       SEARCHDOMAIN="${SEARCHDOMAIN:-furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
-      DATA_PATH="${DATA_PATH:-/mnt/pve/nas/cloudy-prod}"
+      DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-prod}"
       ;;
     *) die "unknown profile: ${profile}" ;;
   esac
@@ -245,13 +248,37 @@ check_proxmox() {
   command -v pct >/dev/null 2>&1 ||
     die "pct not found - run this on a Proxmox VE host or set PVE_HOST"
   [[ -d /etc/pve ]] || die "/etc/pve not found - this does not look like Proxmox VE"
-  case "$DATA_PATH" in
-    /*) mkdir -p -- "$DATA_PATH" ;;
-  esac
   if command -v pvesm >/dev/null 2>&1; then
     pvesm status --storage "$DISK_STORAGE" >/dev/null 2>&1 ||
-      die "storage '${DISK_STORAGE}' is not available (set DISK_STORAGE)"
+      die "storage '${DISK_STORAGE}' is not available (set DISK_STORAGE, e.g. ceph or local-lvm)"
   fi
+}
+
+is_cephfs_path() {
+  local path="$1"
+  while [[ ! -e "$path" ]]; do
+    path="$(dirname -- "$path")"
+  done
+  findmnt -n -o FSTYPE -T "$path" 2>/dev/null | grep -Eq '^ceph(fs)?$'
+}
+
+prepare_data_path() {
+  [[ -n "$DATA_PATH" ]] || return 0
+  case "$DATA_PATH" in
+    /mnt/pve/*)
+      is_cephfs_path "$DATA_PATH" ||
+        die "DATA_PATH '${DATA_PATH}' is not on a mounted CephFS (check pvesm status / storage ID; expected /mnt/pve/cephfs/...)"
+      ;;
+  esac
+  case "$DATA_PATH" in
+    /*)
+      if [[ ! -d "$DATA_PATH" ]]; then
+        mkdir -p -- "$DATA_PATH"
+        chown 100000:100000 -- "$DATA_PATH" ||
+          warn "${LXC_NAME}: could not chown ${DATA_PATH} to 100000:100000 (needed for the unprivileged CT idmap)"
+      fi
+      ;;
+  esac
 }
 
 host_arch() {
@@ -314,6 +341,7 @@ install_ssh_key() {
 
 create_ct() {
   check_proxmox
+  prepare_data_path
   write_ssh_key_file
   ensure_template
 
