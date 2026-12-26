@@ -14,10 +14,11 @@ all:
       hosts:
         pihole:
           ansible_host: 192.168.50.155
+          ansible_user: user
           pihole_zone: dev.furyhawk.lol
           pihole_edge_ip: 192.168.50.241
-          # Pi-hole v6: use /etc/pihole/dnsmasq.d/99-cloudy.conf and enable
-          # misc.etc_dnsmasq_d = true in /etc/pihole/pihole.toml
+          # Pi-hole v6 reads /etc/dnsmasq.d only with misc.etc_dnsmasq_d = true
+          # (the playbook enables it via pihole-FTL --config)
           pihole_dnsmasq_conf_path: /etc/dnsmasq.d/99-cloudy.conf
     swarm_managers:
       hosts:

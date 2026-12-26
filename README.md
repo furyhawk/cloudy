@@ -52,12 +52,12 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
    PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --pihole
    PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --dev
    ```
-   LXCs default to a Ceph RBD rootfs (`DISK_STORAGE=ceph_pool`) and a CephFS `/mnt/data` mount (`DATA_PATH=/mnt/pve/cephfs/cloudy-<env>`). Confirm `ceph_pool` is active in `pvesm status`, and register CephFS as a Proxmox storage first (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) so `/mnt/pve/cephfs` exists; override `DISK_STORAGE`/`DATA_PATH` for other storage. After provisioning, `chown 100000:100000` the CephFS env directory for the unprivileged container idmap.
+   LXCs default to a Ceph RBD rootfs (`DISK_STORAGE=ceph_pool`) and a CephFS `/mnt/data` mount (`DATA_PATH=/mnt/pve/cephfs/cloudy-<env>`). On cluster `norfolk`, `ceph_pool` and the `cephfs` storage are registered and active (`cephfs` mounts at `/mnt/pve/cephfs`), and `/mnt/pve/cephfs/cloudy-dev` is chowned `100000:100000` for the unprivileged container idmap. On another cluster register CephFS first (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) or override `DISK_STORAGE`/`DATA_PATH`.
 2. Configure the Pi-hole wildcard (`*.dev.furyhawk.lol -> 192.168.50.241`) and confirm the inventory host/vars in `ansible/inventory/dev.yml`:
    ```bash
    make pihole ENV=dev
    ```
-   If you provisioned a new `pihole` LXC instead of reusing `192.168.50.155`, install Pi-hole in it first (official installer); the playbook only manages the dnsmasq drop-in. Pi-hole v6: use `/etc/pihole/dnsmasq.d/99-cloudy.conf` and enable `misc.etc_dnsmasq_d = true` in `/etc/pihole/pihole.toml` (see the playbook warning).
+   If you provisioned a new `pihole` LXC instead of reusing `192.168.50.155`, install Pi-hole in it first (official installer); the playbook only manages the dnsmasq drop-in. Pi-hole v6 ignores `/etc/dnsmasq.d` until `misc.etc_dnsmasq_d = true` is set in `/etc/pihole/pihole.toml`; the playbook enables this with `pihole-FTL --config misc.etc_dnsmasq_d true` and restarts `pihole-FTL`.
 3. Create the per-environment files from the examples and fill in secrets (they are gitignored):
    ```bash
    cp swarm/env/common.env.example swarm/env/common.env

@@ -14,20 +14,23 @@
         path: /etc/pihole/pihole.toml
       register: pihole_v6_toml
 
-    - name: Warn about Pi-hole v6 dnsmasq drop-in setting
-      ansible.builtin.debug:
-        msg: >-
-          Pi-hole v6 detected: ensure /etc/pihole/pihole.toml sets
-          misc.etc_dnsmasq_d = true (or add the address line to misc.dnsmasq_lines),
-          then restart pihole-FTL.
+    - name: Read Pi-hole v6 dnsmasq drop-in setting
+      ansible.builtin.command: pihole-FTL --config misc.etc_dnsmasq_d
+      register: pihole_v6_etc_dnsmasq_d
+      changed_when: false
       when: pihole_v6_toml.stat.exists
+
+    - name: Enable dnsmasq drop-in loading on Pi-hole v6
+      ansible.builtin.command: pihole-FTL --config misc.etc_dnsmasq_d true
+      when:
+        - pihole_v6_toml.stat.exists
+        - pihole_v6_etc_dnsmasq_d.stdout | trim != 'true'
+      changed_when: true
+      notify: Restart pihole-FTL
 
     - name: Select dnsmasq config path
       ansible.builtin.set_fact:
-        pihole_dnsmasq_file: >-
-          {{ pihole_dnsmasq_conf_path | default(
-               '/etc/pihole/dnsmasq.d/99-cloudy.conf' if pihole_v6_toml.stat.exists
-               else '/etc/dnsmasq.d/99-cloudy.conf') }}
+        pihole_dnsmasq_file: "{{ pihole_dnsmasq_conf_path | default('/etc/dnsmasq.d/99-cloudy.conf') }}"
 
     - name: Ensure dnsmasq config directory exists
       ansible.builtin.file:

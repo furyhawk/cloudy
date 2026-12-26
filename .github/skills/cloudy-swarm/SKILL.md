@@ -20,9 +20,9 @@ This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.1
 ## Proxmox and Ceph layout
 
 - Proxmox cluster `norfolk` (quorate): `dc00` `192.168.50.210`, `dc09` `192.168.50.209`, `dc10` `192.168.50.211`.
-- Storages (`pvesm status`): `ceph_pool` (RBD, content `images,rootdir` — the default rootfs storage), `local` (dir: templates/ISO/backup), `local-lvm` (lvmthin on `dc00` and `dc10` only).
+- Storages (`pvesm status`): `ceph_pool` (RBD, content `images,rootdir` — the default rootfs storage), `cephfs` (CephFS, mounted at `/mnt/pve/cephfs`, content `backup,iso,vztmpl,snippets`), `local` (dir: templates/ISO/backup), `local-lvm` (lvmthin on `dc00` and `dc10` only).
 - Ceph: 3 MONs (`dc00`, `dc09`, `dc10`), active MGR and MDS on `dc10`, 5 OSDs (3 on `dc10`, 1 on `dc00`, 1 on `dc09`). `ceph -s` currently reports `HEALTH_WARN` (insecure key types, older daemons). CRUSH rule `replicated_rule` chooses by host; `ceph_pool` is size 2 / min_size 2.
-- CephFS `cephfs` exists (`cephfs_data` + `cephfs_metadata` pools) but is not registered as a Proxmox storage yet; `/mnt/pve` does not exist until it is added (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`, which mounts it at `/mnt/pve/cephfs`).
+- CephFS storage `cephfs` is registered cluster-wide (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) and active on `dc10`; `/mnt/pve/cephfs/cloudy-dev` exists, owned `100000:100000` for the unprivileged LXC idmap.
 - LXC `906` (`swarm`, running on `dc10`, `192.168.50.220`): Alpine, unprivileged, 6 cores / 23 GiB RAM, rootfs `ceph_pool:vm-906-disk-0` (258G), `mp1: /mnt/media` (CIFS share at `/var/media`).
 - LXC `105` (`nfs`, stopped on `dc10`, `192.168.50.225`): rootfs `ceph_pool:vm-105-disk-0`.
 
@@ -48,18 +48,17 @@ The script defaults to `DISK_STORAGE=ceph_pool`; `/mnt/data` expects a mounted C
 ## Pi-hole DNS host
 
 - `pi.local` is `192.168.50.155` (hostname `pi`), Debian 13 trixie, Pi-hole v6 (Core v6.7, Web v6.6.2, FTL v6.9.1); standalone, not in Swarm. Its UI is routed at `pihole.furyhawk.lol` via `swarm/traefik/services.yml`.
-- Current v6 config (`/etc/pihole/pihole.toml`, needs `sudo` to read): `listeningMode = "LOCAL"`, `etc_dnsmasq_d = false`, `dnsmasq_lines = []`. `/etc/pihole/dnsmasq.d` does not exist and `/etc/dnsmasq.d` is empty, so the dev wildcard is not configured yet (`app.dev.furyhawk.lol` returns empty; `dev.furyhawk.lol` forwards upstream).
-- The dev wildcard (`address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/`) is managed by `ansible/Playbooks/pihole.yml` using `ansible/inventory/dev.yml` (`dns` group, `pihole_edge_ip: 192.168.50.241`).
-- Drop-in path is version-dependent: Pi-hole v6 `/etc/pihole/dnsmasq.d/99-cloudy.conf` (requires `misc.etc_dnsmasq_d = true` or `misc.dnsmasq_lines` in `/etc/pihole/pihole.toml`), older `/etc/dnsmasq.d/99-cloudy.conf`. Restart `pihole-FTL` after edits.
-- `ansible/inventory/dev.yml` pins `pihole_dnsmasq_conf_path: /etc/dnsmasq.d/99-cloudy.conf`, which overrides the playbook's Pi-hole v6 auto-detection — `make pihole ENV=dev` currently writes the older path even though this host is v6, and `etc_dnsmasq_d = false` would ignore it anyway. Before running it, point the inventory var at `/etc/pihole/dnsmasq.d/99-cloudy.conf`, set `etc_dnsmasq_d = true` in `pihole.toml` (or add the line to `dnsmasq_lines`), then restart `pihole-FTL`.
+- The dev wildcard is configured: `/etc/dnsmasq.d/99-cloudy.conf` holds `address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/`, and `/etc/pihole/pihole.toml` has `misc.etc_dnsmasq_d = true` (set via `pihole-FTL --config misc.etc_dnsmasq_d true`). `listeningMode = "LOCAL"`. Resolves apex, subdomains, and deep names (`app.dev.furyhawk.lol`, `foo.bar.dev...` → `192.168.50.241`), AAAA is NODATA, other zones forward upstream.
+- Pi-hole v6 does **not** read `/etc/pihole/dnsmasq.d`; custom dnsmasq files belong in `/etc/dnsmasq.d` and require `misc.etc_dnsmasq_d = true` (or use `misc.dnsmasq_lines`). Always restart `pihole-FTL` after edits.
+- `ansible/Playbooks/pihole.yml` (via `make pihole ENV=dev`) is idempotent: it enables `misc.etc_dnsmasq_d` with `pihole-FTL --config`, writes `/etc/dnsmasq.d/99-cloudy.conf`, and restarts `pihole-FTL`. `ansible/inventory/dev.yml` uses `ansible_user: user` for the `pihole` host and `pihole_edge_ip: 192.168.50.241`.
 - `pihole status` / `pihole -v` warn that `pihole.toml` is unreadable without `sudo`; use `sudo pihole ...` for full output.
 
 Pi-hole probes:
 
 ```bash
 ssh user@pi.local 'pihole status && pihole -v'
-ssh user@pi.local 'sudo grep -nE "etc_dnsmasq_d|dnsmasq_lines|listeningMode" /etc/pihole/pihole.toml'
-ssh user@pi.local 'sudo ls -la /etc/pihole/dnsmasq.d /etc/dnsmasq.d 2>/dev/null'
+ssh user@pi.local 'sudo pihole-FTL --config misc.etc_dnsmasq_d'
+ssh user@pi.local 'sudo cat /etc/dnsmasq.d/99-cloudy.conf'
 dig +short app.dev.furyhawk.lol @192.168.50.155
 dig +short dev.furyhawk.lol @192.168.50.155
 dig AAAA app.dev.furyhawk.lol @192.168.50.155

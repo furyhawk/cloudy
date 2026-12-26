@@ -99,7 +99,7 @@ searchdomain: dev.furyhawk.lol
 
 Notes:
 
-- Storage IDs: the cluster's RBD storage is `ceph_pool` (pool `ceph_pool`, content `images,rootdir`). CephFS filesystem `cephfs` exists (`cephfs_data`/`cephfs_metadata`) but is not yet a Proxmox storage: `/mnt/pve` is absent until you add it, e.g. `pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`, which mounts it at `/mnt/pve/cephfs`.
+- Storage IDs: the cluster's RBD storage is `ceph_pool` (pool `ceph_pool`, content `images,rootdir`); CephFS filesystem `cephfs` (`cephfs_data`/`cephfs_metadata`) is registered as Proxmox storage `cephfs` (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) and mounts at `/mnt/pve/cephfs`; `/mnt/pve/cephfs/cloudy-dev` is created and owned `100000:100000`.
 - Keep `/var/lib/docker` on the CT rootfs (Ceph RBD block device; overlay2 is fine on RBD). Do not point Docker `data-root` at the CephFS `/mnt/data` mount (overlay2 over CephFS/NFS is unsupported/slow).
 - `nesting=1` enables Docker; `keyctl=1` is required for Docker 20.10+/Swarm keyrings in unprivileged LXC.
 - Only if Docker/Swarm logs permission/AppArmor errors, add the minimum fallback (`lxc.cgroup2.devices.allow: a`, or `lxc.apparmor.profile: unconfined`) and record why. Do not make LXCs privileged.
@@ -114,7 +114,7 @@ Notes:
 - Sysctl (`/etc/sysctl.d/99-cloudy.conf`): `net.ipv4.ip_forward=1`, `net.bridge.bridge-nf-call-iptables=1`, `fs.inotify.max_user_instances=1024`, `fs.inotify.max_user_watches=524288` (shared kernel; many containers exhaust inotify).
 - Proxmox firewall: default deny inbound; allow SSH from admin subnet; allow 80/443 from LAN to the edge LXC only; allow Swarm ports between Swarm LXC IPs (TCP 2377, TCP/UDP 7946, UDP 4789); allow DNS 53 TCP/UDP from LAN to the Pi-hole IP (`.155` if reusing the existing Pi-hole, otherwise the new LXC).
 - Proxmox Backup Server schedule for LXC rootfs (RBD); CephFS snapshots (or rsync/PBS) for `/mnt/data`; keep a pre-upgrade `pct snapshot`.
-- Ceph prerequisites (Ceph is already used in Proxmox): `ceph -s` HEALTH_OK (currently HEALTH_WARN: insecure key types, older daemons); `ceph_pool` RBD storage active on every node in `pvesm status`; CephFS registered and mounted at `/mnt/pve/cephfs` (only 1 MDS on `dc10` today — add a standby on another node for HA); CRUSH failure domain is `host` but `ceph_pool` is size 2/min_size 2, which loses writability when one replica is gone — use size 3/min_size 2 before relying on Proxmox HA; 3 MONs (dc00, dc09, dc10) are already in quorum.
+- Ceph prerequisites (Ceph is already used in Proxmox): `ceph -s` HEALTH_OK (currently HEALTH_WARN: insecure key types, older daemons); `ceph_pool` RBD storage active on every node in `pvesm status`; `cephfs` storage active and mounted at `/mnt/pve/cephfs` (only 1 MDS on `dc10` today — add a standby on another node for HA); CRUSH failure domain is `host` but `ceph_pool` is size 2/min_size 2, which loses writability when one replica is gone — use size 3/min_size 2 before relying on Proxmox HA; 3 MONs (dc00, dc09, dc10) are already in quorum.
 
 ## Provisioning and bootstrap (IaC)
 
@@ -132,9 +132,7 @@ Notes:
 ## DNS design
 
 - **Pi-hole** (reuse the existing Pi-hole at `192.168.50.155` if it is standalone; otherwise run it in a dedicated `pihole` LXC; never inside Swarm/edge):
-  - Pi-hole is dnsmasq underneath. Add a wildcard for the dev zone in a dnsmasq drop-in:
-    - v5: `/etc/dnsmasq.d/99-cloudy.conf`
-    - v6: `/etc/pihole/dnsmasq.d/99-cloudy.conf` with `misc.etc_dnsmasq_d = true` in `/etc/pihole/pihole.toml`, or add the line to `misc.dnsmasq_lines`
+  - Pi-hole is dnsmasq underneath. Add a wildcard for the dev zone in a dnsmasq drop-in: `/etc/dnsmasq.d/99-cloudy.conf`. Pi-hole v6 ignores `/etc/dnsmasq.d` by default and only loads it when `misc.etc_dnsmasq_d = true` in `/etc/pihole/pihole.toml` (`pihole-FTL --config misc.etc_dnsmasq_d true`), then restart `pihole-FTL`; alternatively put the line in `misc.dnsmasq_lines`. `/etc/pihole/dnsmasq.d` is not read by Pi-hole v6.
     ```conf
     address=/dev.furyhawk.lol/192.168.50.241
     ```
@@ -299,7 +297,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 ## Implementation phases
 
 1. **Foundation**: Proxmox host prep (modules/sysctl/firewall/backups), OpenTofu (or script) creating `pihole` (unless reusing `.155`) + `cloudy-dev-01`, Ansible base/Docker/Swarm bootstrap, labels, `traefik-public` network.
-2. **DNS**: add the Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/192.168.50.241` (existing `.155` or new `pihole` LXC), wire DHCP option 6 to Pi-hole (OPNsense DHCP stays if preferred), verify from a LAN client; mirror the wildcard on a secondary resolver if used.
+2. **DNS**: add the Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/192.168.50.241` (existing `.155` or new `pihole` LXC), wire DHCP option 6 to Pi-hole (OPNsense DHCP stays if preferred), verify from a LAN client; mirror the wildcard on a secondary resolver if used. Wildcard applied on the existing `.155` Pi-hole (`pi.local`) via `make pihole ENV=dev` — `address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/` in `/etc/dnsmasq.d/99-cloudy.conf` with `misc.etc_dnsmasq_d = true`; verified apex, subdomain and deep names → `.241`, AAAA NODATA, upstream forwarding intact. Remaining: DHCP DNS (option 6) wiring and optional secondary resolver.
 3. **TLS**: obtain DNS provider API token (or deploy step-ca), choose challenge, prepare `/mnt/data/traefik/acme.json` (`0600`).
 4. **Parameterize stack**: env files, `core.yml` ACME/image/health/update/acme-mount changes, makefile contexts/ENV, remove profile dependency.
 5. **Deploy dev**: deploy `core`, then existing stacks; fix hardcoded IPs; migrate data; validate end-to-end.
@@ -342,7 +340,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 - Unprivileged UID mapping (`100000+uid`) trips up bind mounts; document and verify ownership for `/mnt/data`.
 - Swarm volumes are node-local; multi-node portability requires CephFS bind mounts (under `/mnt/data`) or an external stateful LXC on Ceph RBD.
 - Ceph is the storage underlay: confirm `ceph_pool` and the CephFS storage are active and HEALTH_OK before provisioning; a Ceph outage takes down all LXC rootfs and `/mnt/data`. Never point Docker `data-root`/overlay2 directly at CephFS.
-- DNS is a single point of failure unless paired (OPNsense Unbound or second Pi-hole with the same wildcard); keep it out of Docker. Pi-hole wildcard support is a dnsmasq line, not a UI field; Pi-hole v6 moved/broke old custom dnsmasq directory behavior (`misc.etc_dnsmasq_d` / `misc.dnsmasq_lines`), and Pi-hole DNS blocklists can block app dependencies — allowlist as needed.
+- DNS is a single point of failure unless paired (OPNsense Unbound or second Pi-hole with the same wildcard); keep it out of Docker. Pi-hole wildcard support is a dnsmasq line, not a UI field; Pi-hole v6 ignores `/etc/dnsmasq.d` unless `misc.etc_dnsmasq_d = true` (or use `misc.dnsmasq_lines`), and Pi-hole DNS blocklists can block app dependencies — allowlist as needed.
 - ACME: wildcard requires DNS-01; LE HTTP-01/TLS-ALPN cannot validate private names; rate limits favor one wildcard cert per env; single-writer `acme.json`.
 - Docker socket is root-equivalent; treat Traefik host access accordingly and avoid exposing it in prod.
 - Secrets currently live in env/profile with weak example defaults; rotate during migration and keep prod secrets out of git.
@@ -353,5 +351,5 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 - Dev TLS: LE DNS-01 via Namecheap API (default, requires API eligibility + IPv4 egress whitelist) vs local step-ca (no Namecheap dependency).
 - Prod domain: `furyhawk.lol` (default) vs a dedicated `prod.furyhawk.lol`.
 - Prod cluster: separate Swarm (default) vs joining prod LXC to the existing Swarm with `env` labels.
-- Shared storage: decided — Ceph is in use in Proxmox: RBD (`ceph_pool`) for LXC rootfs, CephFS (`cephfs`, `/mnt/pve/cephfs`) for `/mnt/data`. Still confirm whether to register CephFS as a Proxmox storage, raise `ceph_pool` to size 3/min_size 2 and add a standby MDS for HA, and whether dev rootfs uses Ceph or local-lvm to save capacity.
+- Shared storage: decided and live — Ceph in Proxmox: RBD (`ceph_pool`) for LXC rootfs, CephFS (`cephfs`, `/mnt/pve/cephfs`) registered and used for `/mnt/data` (`cloudy-dev` dir created, owned 100000:100000). Still confirm raising `ceph_pool` to size 3/min_size 2 and adding a standby MDS for HA, and whether dev rootfs uses Ceph or local-lvm to save capacity.
 - Current `192.168.50.220` host: already an LXC (backup/restore path) vs VM/bare metal (fresh rebuild + data copy).
