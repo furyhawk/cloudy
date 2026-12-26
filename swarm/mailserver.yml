@@ -13,7 +13,7 @@ x-swarm-update: &swarm-update
 
 services:
   mail:
-    image: mailserver/docker-mailserver:18.1.0
+    image: mailserver/docker-mailserver:18
     env_file: /mnt/data/docker-mailserver/docker-mailserver.env
     hostname: mail
     environment:
