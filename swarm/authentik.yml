@@ -48,13 +48,17 @@ services:
       - redis:/data
     networks:
       - authentik
+    deploy:
+      placement:
+        constraints:
+          - node.labels.data == true
   authentik-server:
     image: ${AUTHENTIK_IMAGE:-ghcr.io/goauthentik/server}:${AUTHENTIK_TAG:-2026.8}
     restart: unless-stopped
     command: server
     environment:
       AUTHENTIK_REDIS__HOST: tasks.redis
-      AUTHENTIK_POSTGRESQL__HOST: ${AUTHENTIK_POSTGRESQL__HOST:-192.168.50.220}
+      AUTHENTIK_POSTGRESQL__HOST: ${AUTHENTIK_POSTGRESQL__HOST:-tasks.postgres_db}
       AUTHENTIK_POSTGRESQL__PORT: 5432
       AUTHENTIK_POSTGRESQL__USER: ${POSTGRES_USER:-authentik}
       AUTHENTIK_POSTGRESQL__NAME: ${PG_DB:-authentik}
@@ -97,7 +101,7 @@ services:
     command: worker
     environment:
       AUTHENTIK_REDIS__HOST: tasks.redis
-      AUTHENTIK_POSTGRESQL__HOST: ${AUTHENTIK_POSTGRESQL__HOST:-192.168.50.220}
+      AUTHENTIK_POSTGRESQL__HOST: ${AUTHENTIK_POSTGRESQL__HOST:-tasks.postgres_db}
       AUTHENTIK_POSTGRESQL__PORT: 5432
       AUTHENTIK_POSTGRESQL__USER: ${POSTGRES_USER:-authentik}
       AUTHENTIK_POSTGRESQL__NAME: ${PG_DB:-authentik}
@@ -124,6 +128,7 @@ services:
       # - redis
     networks:
       - authentik
+      - traefik-public
 
   # Disabled: authentik-server already runs the embedded proxy outpost and it
   # loads the "Domain Wide Forward Auth Catch All" provider successfully.

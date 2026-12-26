@@ -5,15 +5,15 @@ description: Inspect, debug, and deploy this repository's Docker Swarm stacks on
 
 # Cloudy Swarm Host
 
-This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.168.50.220`, user `user`) and is managed over SSH. That host is LXC `906` (`swarm`) on Proxmox node `dc10`.
+This Mac has no Docker CLI. The live production Docker Swarm runs on `cloudy-prod-01` (`192.168.50.250`) and worker `cloudy-prod-02` (`192.168.50.251`), both LXCs on Proxmox node `dc00`, managed over SSH as root. `192.168.50.220` is kept as an alias interface (`eth1`) on CT 250 so the existing OPNsense DNAT rules keep working; the legacy CT `906` (`swarm`, `dc10`) is stopped with `onboot=0` for rollback.
 
 ## Connection and layout
 
-- SSH into the Swarm host: `ssh cloudy.local`
-- SSH into the Proxmox host: `ssh root@dc10.lan` (`dc10`, `192.168.50.211`)
+- SSH into the prod Swarm manager: `ssh root@192.168.50.250`; worker: `ssh root@192.168.50.251`
+- SSH into the prod Proxmox host: `ssh root@192.168.50.210` (`dc00`); dev/old hosts: `ssh root@dc10.lan` (`dc10`, `192.168.50.211`)
 - SSH into the Pi-hole DNS host: `ssh user@pi.local` (`192.168.50.155`; key auth works, and `user` has passwordless sudo).
-- Repository checkout on the host: `~/cloudy`
-- Stack interpolation environment: `~/cloudy/swarm/.env`
+- Stack files copied to the prod manager: `/root/cloudy/swarm/`
+- Stack interpolation environment on prod: `set -a; . /root/cloudy/swarm/env/common.env; . /root/cloudy/swarm/env/prod.env; set +a` (`swarm/env/prod.env` is gitignored).
 - Host `/var/lib/docker` requires root, so use throwaway containers to read volumes and databases.
 - No temporary files or helpers need to stay on the host after debugging.
 
@@ -23,7 +23,9 @@ This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.1
 - Storages (`pvesm status`): `ceph_pool` (RBD, content `images,rootdir` — the default rootfs storage), `cephfs` (CephFS, mounted at `/mnt/pve/cephfs`, content `backup,iso,vztmpl,snippets`), `local` (dir: templates/ISO/backup), `local-lvm` (lvmthin on `dc00` and `dc10` only).
 - Ceph: 3 MONs (`dc00`, `dc09`, `dc10`), active MGR and MDS on `dc10`, 5 OSDs (3 on `dc10`, 1 on `dc00`, 1 on `dc09`). `ceph -s` currently reports `HEALTH_WARN` (insecure key types, older daemons). CRUSH rule `replicated_rule` chooses by host; `ceph_pool` is size 2 / min_size 2.
 - CephFS storage `cephfs` is registered cluster-wide (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) and active on `dc10`; `/mnt/pve/cephfs/cloudy-dev` exists, owned `100000:100000` for the unprivileged LXC idmap.
-- LXC `906` (`swarm`, running on `dc10`, `192.168.50.220`): Alpine, unprivileged, 6 cores / 23 GiB RAM, rootfs `ceph_pool:vm-906-disk-0` (258G), `mp1: /mnt/media` (CIFS share at `/var/media`).
+- LXC `250` (`cloudy-prod-01`, running on `dc00`, `192.168.50.250` + alias `192.168.50.220` on `net1`/`eth1`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 8 GiB, rootfs `ceph_pool:vm-250-disk-0` (256G), `mp0: /mnt/pve/cephfs/cloudy-prod` → `/mnt/data` (CephFS), `mp1: /mnt/media` → `/var/media` (shared CIFS media), Swarm manager/leader, labels `edge=true`, `role=manager`, `data=true`, `postgres.postgres_data`, `jellyfin.jellyfin_config`, `open_webui.open_webui`, `portainer.portainer-data`, `docmost.docmost_redis_data`, `searxng.redis`, `searxng.searxng_data`, `traefik-public.traefik-public-certificates=true`. All 18 prod stacks are deployed (monitoring stack file is `swarm/prometheus-grafana.yml`, stack name `monitoring`; `nodepad:latest` is loaded from the local build).
+- LXC `251` (`cloudy-prod-02`, running on `dc00`, `192.168.50.251`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 8 GiB, rootfs `ceph_pool:vm-251-disk-0` (80G), same `mp0`/`mp1`, Swarm worker.
+- LXC `906` (`swarm`, old prod, `dc10`, `192.168.50.220`): Alpine, unprivileged, 6 cores / 23 GiB RAM, rootfs `ceph_pool:vm-906-disk-0` (258G), `mp1: /mnt/media` (CIFS share at `/var/media`). **Stopped with `onboot=0` after cutover**; keep it untouched for rollback. Never start it while CT 250 owns `192.168.50.220`.
 - LXC `241` (`cloudy-dev-01`, running on `dc10`, `192.168.50.241`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 12 GiB, rootfs `ceph_pool:vm-241-disk-0` (64G), `mp0: /mnt/pve/cephfs/cloudy-dev` → `/mnt/data` (CephFS). Bootstrapped: Docker 29.10.2, Swarm leader, labels `edge=true`, `role=manager`, `traefik-public.traefik-public-certificates=true`, `/mnt/data/traefik/acme.json` (0600). Stack `core` is deployed: `core_traefik` 1/1 healthy (traefik:v3.8.3), `core_cronjob` 1/1, `core_gantry` 0/0; the core stack created the `traefik-public` overlay network. Postfix is disabled in the CT (it held port 25 and blocked Traefik's host-mode port 25). The edge dynamic config is `swarm/traefik/dev_services.yml` copied to `/mnt/data/config/traefik/services.yml` — deliberately empty so Traefik does not trigger Namecheap DNS-01 for every prod router. `acme.json` holds a valid Let's Encrypt cert for `dashboard.dev.furyhawk.lol` (issued via Namecheap DNS-01) and nothing else.
 - LXC `240` (`pihole`, running on `dc10`, `192.168.50.240`): Debian 12, unprivileged, 1 core / 1 GiB, rootfs `ceph_pool:vm-240-disk-0` (8G); secondary Pi-hole v6 resolver.
 - LXC `105` (`nfs`, stopped on `dc10`, `192.168.50.225`): rootfs `ceph_pool:vm-105-disk-0`.
@@ -32,8 +34,10 @@ Proxmox probes (read-only):
 
 ```bash
 ssh root@dc10.lan 'pct list'
-ssh root@dc10.lan 'pct config 906'
-ssh root@dc10.lan 'pct exec 906 -- docker service ls'
+ssh root@192.168.50.210 'pct config 250 && pct config 251'
+ssh root@192.168.50.250 'docker node ls && docker service ls'
+ssh root@192.168.50.250 'docker service logs --since 10m core_traefik'
+ssh root@dc10.lan 'pct config 906'   # legacy host, kept stopped for rollback
 ssh root@dc10.lan 'pvesm status'
 ssh root@dc10.lan 'ceph -s && ceph osd tree'
 ssh root@dc10.lan 'pvesh get /cluster/status'
@@ -74,11 +78,24 @@ dig @192.168.50.155 example.com
 Copy the edited file to the host checkout, then deploy with the stack environment sourced:
 
 ```bash
-scp swarm/<stack>.yml cloudy.local:~/cloudy/swarm/<stack>.yml
-ssh cloudy.local 'cd ~/cloudy && set -a && . ./swarm/.env && set +a && docker stack deploy --compose-file ./swarm/<stack>.yml <stack>'
+COPYFILE_DISABLE=1 tar cf - swarm/<stack>.yml | ssh root@192.168.50.250 'tar xf - -C /root/cloudy'
+ssh root@192.168.50.250 'cd /root/cloudy && set -a && . swarm/env/common.env && . swarm/env/prod.env && set +a && docker stack deploy --with-registry-auth --compose-file swarm/<stack>.yml <stack>'
 ```
 
+For stack files changed in the repo that are already copied to `/root/cloudy/swarm/`, note validation: `cd /root/cloudy && set -a && . swarm/env/common.env && . swarm/env/prod.env && set +a && docker stack config --compose-file swarm/<stack>.yml >/dev/null`.
+
 Do not use `make deploy-<stack>` for an uncommitted edit: it runs `git pull` first.
+
+## Production migration notes (completed)
+
+- Public entrypoint is unchanged at the firewall level: OPNsense (`192.168.50.1`) DNATs ports 80/443/25/587/993/995/1883/8083/8084 (and stale app-port rules) to `192.168.50.220`. That IP is now an extra interface on `cloudy-prod-01`, so production cutover needed no router change. Public DNS `*.furyhawk.lol` still resolves to `101.100.160.113`; the WAN path was verified for all stack hostnames after cutover.
+- Swarm VIP/IPVS is broken inside unprivileged Proxmox LXCs (`docker service` logs `failed to create a new service for vip ... operation not permitted`, even with `ip_vs` modules loaded on the Proxmox hosts). **Do not use single-label service names or VIPs for container-to-container hosts.** Use `tasks.<service>` DNS names instead, e.g. `tasks.postgres_db` in `prod.env` (`DATABASE__HOSTNAME`, `AUTHENTIK_POSTGRESQL__HOST`), `tasks.docmost_redis` in `docmost.yml`, `tasks.nextcloud_db`/`tasks.nextcloud_redis` in `nextcloud.yml` and in the migrated Nextcloud `config/config.php`, `tasks.openwebui_chromadb`/`tasks.openwebui_ollama` in `openwebui.yml`. `tasks.<alias>` only resolves when both services share an overlay network (e.g. `authentik-worker` was added to `traefik-public` so it can resolve `tasks.postgres_db`).
+- Do **not** leave a search domain on the LXCs (`search furyhawk.lol` / `dev.furyhawk.lol`): Docker's embedded DNS falls back to the host search domain for single-label names, and the public `*.furyhawk.lol` wildcard resolves them to the WAN IP. `pct set <vmid> --delete searchdomain` and remove `search` from `/etc/resolv.conf`; restart Docker to propagate `/etc/resolv.conf` to existing task containers.
+- Migrated prod configs that carry fixes: `/mnt/data/config/conf.php` uses `pgsql:host=tasks.postgres_db` for PrivateBin; `/mnt/data/prometheus/prometheus.yml` scrapes `tasks.core_traefik:8082`; `/var/lib/docker/volumes/nextcloud_nextcloud/_data/config/config.php` uses `tasks.nextcloud_db` + `tasks.nextcloud_redis`; `/mnt/data/traefik/acme.json` holds all 70 certs (0600).
+- Prod data locations: `/mnt/data` is CephFS (`/mnt/pve/cephfs/cloudy-prod` on `dc00`); stateful Docker named volumes live on CT 250's RBD rootfs and all stateful services are pinned to `node.labels.data == true` (manager). CIFS media is `/mnt/media` on `dc00` mounted as `/var/media` in both CTs (`mp1`, shared).
+- Cutover/rollback record: old CT 906 Docker was stopped, CT 250/251 Docker stopped, final `rsync -aHAX --numeric-ids --delete` of `/mnt/data` (excluding `/traefik/`, `/config/conf.php`, `/prometheus/prometheus.yml`) and all 21 shared named volumes (excluding nextcloud `config/config.php`) ran from CT 250 → old CT 906, then CT 906 was shut down and `onboot=0`, CT 250 got `net1 name=eth1,bridge=vmbr0,ip=192.168.50.220/24,type=veth` and was restarted, and CT 251 Docker started. Rollback: stop CT 250, `pct set 250 --delete net1`, start CT 906 (`pct set 906 --onboot 1 && pct start 906`); old data is intact on CT 906. The old stack/env on CT 906 remains valid for this.
+- Post-cutover verification: all 53 hostnames match pre-cutover HTTP status through both `--resolve ...:443:192.168.50.220` and the WAN IP `101.100.160.113`; Nextcloud `occ status` installed/version 35.0.4.3/no DB upgrade; Authentik server/worker 1/1; Prometheus targets `crowdsec`, `prometheus`, `traefik` up; `services_api_server` receiving MQTT sensor POSTs and writing Postgres.
+- `monitoring_prometheus` publishes 9090 via ingress; unprivileged LXC ingress published ports are unreliable, but Prometheus is reached through Traefik at `https://prometheus.furyhawk.lol` (`admin-auth@swarm`). Promtail/etc are not part of this migration.
 
 ## Deploying core to the dev edge (no Docker CLI on this Mac)
 
@@ -100,18 +117,18 @@ Traefik notes for this edge:
 ## Common probes
 
 ```bash
-ssh cloudy.local 'docker service ls | grep -i <name>'
-ssh cloudy.local 'docker service ps <stack>_<service> --no-trunc'
-ssh cloudy.local 'docker service logs --since 10m <stack>_<service>'
-ssh cloudy.local 'docker service inspect <stack>_<service> --format "{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}"'
-ssh cloudy.local 'docker service scale <stack>_<service>=0' # temporary stop; restore to 1 after maintenance
+ssh root@192.168.50.250 'docker service ls | grep -i <name>'
+ssh root@192.168.50.250 'docker service ps <stack>_<service> --no-trunc'
+ssh root@192.168.50.250 'docker service logs --since 10m <stack>_<service>'
+ssh root@192.168.50.250 'docker service inspect <stack>_<service> --format "{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}"'
+ssh root@192.168.50.250 'docker service scale <stack>_<service>=0' # temporary stop; restore to 1 after maintenance
 ```
 
 `docker service logs` includes logs from old failed tasks. Use `--since` to filter recent output, or remove stale exited task containers so old errors stop appearing:
 
 ```bash
-ssh cloudy.local 'docker ps -a --filter "label=com.docker.swarm.service.name=<stack>_<service>"'
-ssh cloudy.local 'docker rm <exited-container-id>'
+ssh root@192.168.50.250 'docker ps -a --filter "label=com.docker.swarm.service.name=<stack>_<service>"'
+ssh root@192.168.50.250 'docker rm <exited-container-id>'
 ```
 
 ## Inspecting volume data
@@ -119,13 +136,13 @@ ssh cloudy.local 'docker rm <exited-container-id>'
 Mount the named volume into an Alpine container on the host:
 
 ```bash
-ssh cloudy.local 'docker run --rm -v <volume>:/data alpine:latest ls -la /data'
+ssh root@192.168.50.250 'docker run --rm -v <volume>:/data alpine:latest ls -la /data'
 ```
 
 For SQLite data, add sqlite in the throwaway container:
 
 ```bash
-ssh cloudy.local 'docker run --rm -v <volume>:/data alpine:latest sh -c "apk add --no-cache sqlite && sqlite3 /data/path/to/file.sqlite .tables"'
+ssh root@192.168.50.250 'docker run --rm -v <volume>:/data alpine:latest sh -c "apk add --no-cache sqlite && sqlite3 /data/path/to/file.sqlite .tables"'
 ```
 
 ## Wekan / FerretDB
@@ -136,7 +153,7 @@ ssh cloudy.local 'docker run --rm -v <volume>:/data alpine:latest sh -c "apk add
 - FerretDB includes a built-in `mongosh`:
 
 ```bash
-ssh cloudy.local 'docker run --rm --network wekan_wekan -v wekan_ferretdb_data:/data:ro alpine:latest /data/bin/ferretdb mongosh --quiet --host tasks.wekan_ferretdb --port 27017 wekan --eval "printjson(db.users.getIndexes())"'
+ssh root@192.168.50.250 'docker run --rm --network wekan_wekan -v wekan_ferretdb_data:/data:ro alpine:latest /data/bin/ferretdb mongosh --quiet --host tasks.wekan_ferretdb --port 27017 wekan --eval "printjson(db.users.getIndexes())"'
 ```
 
 - New FerretDB releases upgrade SQLite index formats on startup. Legacy WeKan account unique indexes lost `sparse`; without restoration FerretDB crash-loops with `DuplicateKey` on `services.email.verificationTokens.token_1`. `swarm/wekan.yml` sets `FERRETDB_SQLITE_LEGACY_SPARSE_UNIQUE` to the 19 WeKan account index fields for this.
@@ -148,9 +165,9 @@ ssh cloudy.local 'docker run --rm --network wekan_wekan -v wekan_ferretdb_data:/
 To wipe WeKan and start from a fresh database, back up both volumes first, then remove the stack and volumes before redeploying:
 
 ```bash
-ssh cloudy.local 'ts=$(date +%Y%m%d-%H%M%S); mkdir -p ~/backups/wekan-$ts; docker run --rm -v wekan_ferretdb_data:/data:ro -v /home/user/backups/wekan-$ts:/backup alpine:latest tar czf /backup/wekan_ferretdb_data.tgz -C /data .; docker run --rm -v wekan_wekan_data:/data:ro -v /home/user/backups/wekan-$ts:/backup alpine:latest tar czf /backup/wekan_wekan_data.tgz -C /data .'
-ssh cloudy.local 'docker stack rm wekan; sleep 10; docker volume rm wekan_ferretdb_data wekan_wekan_data'
-ssh cloudy.local 'cd ~/cloudy && set -a && . ./swarm/.env && set +a && docker stack deploy --compose-file ./swarm/wekan.yml wekan'
+ssh root@192.168.50.250 'ts=$(date +%Y%m%d-%H%M%S); mkdir -p ~/backups/wekan-$ts; docker run --rm -v wekan_ferretdb_data:/data:ro -v /root/backups/wekan-$ts:/backup alpine:latest tar czf /backup/wekan_ferretdb_data.tgz -C /data .; docker run --rm -v wekan_wekan_data:/data:ro -v /root/backups/wekan-$ts:/backup alpine:latest tar czf /backup/wekan_wekan_data.tgz -C /data .'
+ssh root@192.168.50.250 'docker stack rm wekan; sleep 10; docker volume rm wekan_ferretdb_data wekan_wekan_data'
+ssh root@192.168.50.250 'cd /root/cloudy && set -a && . swarm/env/common.env && . swarm/env/prod.env && set +a && docker stack deploy --compose-file swarm/wekan.yml wekan'
 ```
 
 A fresh database creates all account indexes with the correct `sparse` flags, so the legacy index migration workaround is not needed for it.

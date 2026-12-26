@@ -61,6 +61,7 @@ DISK_STORAGE="${DISK_STORAGE:-ceph_pool}"    # Proxmox storage for the rootfs (c
 DISK_SIZE="${DISK_SIZE:-}"                   # GiB
 FEATURES="${FEATURES:-}"
 DATA_PATH="${DATA_PATH:-}"                   # CephFS host path (e.g. /mnt/pve/cephfs/cloudy-dev) or Proxmox volume for /mnt/data
+MEDIA_PATH="${MEDIA_PATH:-}"                 # host path for /var/media (prod profiles default to /mnt/media)
 TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
 TEMPLATE="${TEMPLATE:-}"
 TEMPLATE_SERIES="${TEMPLATE_SERIES:-debian-12-standard}"
@@ -100,7 +101,7 @@ Environment (all optional; profile defaults are applied when unset):
   VMID=241 LXC_NAME=... LXC_IP=...
   IP_PREFIX=192.168.50 CIDR=24 GATEWAY=192.168.50.1
   NAMESERVER=192.168.50.1      DNS server configured in the container (default: gateway)
-  SEARCHDOMAIN=dev.furyhawk.lol
+  SEARCHDOMAIN=               Leave unset: single-label lookups must resolve via Docker DNS, not public wildcard DNS
   CORES=4 MEMORY_MB=12288 SWAP_MB=0 DISK_SIZE=64
   DISK_STORAGE=ceph_pool       Proxmox storage for the rootfs (RBD; local-lvm for SSD)
   BRIDGE=vmbr0 VLAN_TAG=       Network settings
@@ -108,6 +109,8 @@ Environment (all optional; profile defaults are applied when unset):
   DATA_PATH=/mnt/pve/cephfs/cloudy-dev
                                CephFS host dir (or volume) mounted at /mnt/data;
                                must be on a mounted CephFS (storage ID from pvesm status)
+  MEDIA_PATH=/mnt/media        Host dir or CIFS/NFS mount exported at /var/media
+                               (enable external media volumes; unset for dev)
   TEMPLATE=local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
                                Existing LXC template (otherwise auto-downloaded)
   TEMPLATE_STORAGE=local TEMPLATE_SERIES=debian-12-standard
@@ -130,7 +133,6 @@ apply_profile() {
       VMID="${VMID:-241}" LXC_NAME="${LXC_NAME:-cloudy-dev-01}" LXC_IP="${LXC_IP:-${IP_PREFIX}.241}"
       CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-12288}" DISK_SIZE="${DISK_SIZE:-64}"
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
-      SEARCHDOMAIN="${SEARCHDOMAIN:-dev.furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
       DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-dev}"
       ;;
@@ -138,25 +140,24 @@ apply_profile() {
       VMID="${VMID:-242}" LXC_NAME="${LXC_NAME:-cloudy-dev-02}" LXC_IP="${LXC_IP:-${IP_PREFIX}.242}"
       CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-64}"
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
-      SEARCHDOMAIN="${SEARCHDOMAIN:-dev.furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
       DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-dev}"
       ;;
     prod-manager)
       VMID="${VMID:-250}" LXC_NAME="${LXC_NAME:-cloudy-prod-01}" LXC_IP="${LXC_IP:-${IP_PREFIX}.250}"
-      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-64}"
+      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-200}"
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
-      SEARCHDOMAIN="${SEARCHDOMAIN:-furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
       DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-prod}"
+      MEDIA_PATH="${MEDIA_PATH:-/mnt/media}"
       ;;
     prod-worker)
       VMID="${VMID:-251}" LXC_NAME="${LXC_NAME:-cloudy-prod-02}" LXC_IP="${LXC_IP:-${IP_PREFIX}.251}"
-      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-64}"
+      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-80}"
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
-      SEARCHDOMAIN="${SEARCHDOMAIN:-furyhawk.lol}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
       DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-prod}"
+      MEDIA_PATH="${MEDIA_PATH:-/mnt/media}"
       ;;
     *) die "unknown profile: ${profile}" ;;
   esac
@@ -218,7 +219,7 @@ forward_env() {
   local var
   for var in VMID LXC_NAME LXC_IP IP_PREFIX CIDR GATEWAY BRIDGE VLAN_TAG \
     NAMESERVER SEARCHDOMAIN CORES MEMORY_MB SWAP_MB DISK_STORAGE DISK_SIZE \
-    FEATURES DATA_PATH TEMPLATE_STORAGE TEMPLATE TEMPLATE_SERIES LXC_TAG \
+    FEATURES DATA_PATH MEDIA_PATH TEMPLATE_STORAGE TEMPLATE TEMPLATE_SERIES LXC_TAG \
     SSH_PUBKEY FORCE; do
     if [[ -n "${!var:-}" ]]; then
       fwd+=("${var}=${!var}")
@@ -339,9 +340,17 @@ install_ssh_key() {
   log "${LXC_NAME}: installed root SSH key"
 }
 
+prepare_media_path() {
+  [[ -n "$MEDIA_PATH" ]] || return 0
+  [[ -d "$MEDIA_PATH" ]] || die "MEDIA_PATH '${MEDIA_PATH}' does not exist on this Proxmox host"
+  ls -- "$MEDIA_PATH" >/dev/null 2>&1 ||
+    die "MEDIA_PATH '${MEDIA_PATH}' is not readable/mounted (pass MEDIA_PATH= to skip)"
+}
+
 create_ct() {
   check_proxmox
   prepare_data_path
+  prepare_media_path
   write_ssh_key_file
   ensure_template
 
@@ -381,8 +390,13 @@ create_ct() {
   if [[ -n "$FEATURES" ]]; then
     args+=(--features "$FEATURES")
   fi
+  local mp_index=0
   if [[ -n "$DATA_PATH" ]]; then
-    args+=(--mp0 "${DATA_PATH},mp=/mnt/data,backup=0")
+    args+=(--mp${mp_index} "${DATA_PATH},mp=/mnt/data,backup=0")
+    mp_index=$((mp_index + 1))
+  fi
+  if [[ -n "$MEDIA_PATH" ]]; then
+    args+=(--mp${mp_index} "${MEDIA_PATH},mp=/var/media,shared=1")
   fi
 
   pct create "$VMID" "$TEMPLATE" "${args[@]}" >/dev/null

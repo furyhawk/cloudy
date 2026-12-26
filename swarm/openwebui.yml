@@ -19,7 +19,7 @@ services:
         - ollama
     environment:
       - CHROMA_HTTP_PORT=8000
-      - CHROMA_HTTP_HOST=chromadb
+      - CHROMA_HTTP_HOST=tasks.openwebui_chromadb
       - CHROMA_TENANT=default_tenant
       - VECTOR_DB=chroma
       - DATA_DIR=/app/backend/data
@@ -28,7 +28,7 @@ services:
       - WEBUI_URL=http://localhost:${OPEN_WEBUI_PORT:-8080}
       - ENABLE_OLLAMA_API=${ENABLE_OLLAMA_API:-true}
       # - CORS_ALLOW_ORIGIN="*"
-      - OLLAMA_BASE_URLS=http://ollama:11434
+      - OLLAMA_BASE_URLS=http://tasks.openwebui_ollama:11434
       - RAG_EMBEDDING_ENGINE=ollama
       - RAG_EMBEDDING_MODEL=nomic-embed-text-v1.5
       - RAG_EMBEDDING_MODEL_TRUST_REMOTE_CODE="True"

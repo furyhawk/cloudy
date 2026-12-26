@@ -70,6 +70,10 @@ services:
       - ferretdb_data:/data
     networks:
       - wekan
+    deploy:
+      placement:
+        constraints:
+          - node.labels.data == true
 
   wekan:
     image: ghcr.io/wekan/wekan:latest
@@ -95,6 +99,9 @@ services:
       - wekan
       - traefik-public
     deploy:
+      placement:
+        constraints:
+          - node.labels.data == true
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public

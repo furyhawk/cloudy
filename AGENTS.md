@@ -168,6 +168,9 @@
 - For plain manifests, keep apiVersion, kind, metadata, and spec ordering consistent with nearby files.
 
 ## Docker And Traefik Notes
+- Production Swarm runs on Proxmox LXCs `cloudy-prod-01` (`192.168.50.250`, manager + legacy `192.168.50.220` alias) and `cloudy-prod-02` (`192.168.50.251`) on `dc00`; old `cloudy.local` LXC 906 is stopped for rollback.
+- Swarm VIP/IPVS fails in unprivileged Proxmox LXCs (`operation not permitted`), so use `tasks.<service>` DNS names for container-to-container hosts (never single-label service names); see `swarm/env/prod.env` and `.github/skills/cloudy-swarm/SKILL.md`.
+- LXC containers must not have a DNS search domain: public `*.furyhawk.lol` wildcard DNS hijacks single-label lookups when a search domain is set.
 - Traefik labels are heavily used and are sensitive to quoting and interpolation.
 - Keep router, middleware, and service label names consistent across related files.
 - Prefer extending shared env blocks and shared network definitions over one-off duplication.

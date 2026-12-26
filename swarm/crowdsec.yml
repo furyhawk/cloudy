@@ -14,6 +14,9 @@ services:
       # `cscli console enroll` under `set -e`, so a rejected key kills the container
       # and the service crash-loops. Enroll explicitly with `make enroll-crowdsec`.
     deploy:
+      placement:
+        constraints:
+          - node.labels.data == true
       restart_policy:
         condition: any
     logging:
@@ -84,6 +87,9 @@ services:
       TASKS: 0
       VOLUMES: 0
     deploy:
+      placement:
+        constraints:
+          - node.role == manager
       restart_policy:
         condition: any
     logging:

@@ -85,14 +85,23 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
    curl -I http://dashboard.dev.furyhawk.lol    # 301 -> https
    ssh root@192.168.50.241 docker service ls
    ```
-7. Production uses the same commands with the prod profile/inventory/env:
+7. Production uses the same commands with the prod profile/inventory/env (the prod LXCs live on `dc00`, `192.168.50.210`):
    ```bash
-   PVE_HOST=root@proxmox01 ./scripts/create-lxc-proxmox.sh --prod-manager
-   PVE_HOST=root@proxmox01 ./scripts/create-lxc-proxmox.sh --prod-worker
+   PVE_HOST=root@192.168.50.210 ./scripts/create-lxc-proxmox.sh --prod-manager
+   PVE_HOST=root@192.168.50.210 ./scripts/create-lxc-proxmox.sh --prod-worker
    cp swarm/env/prod.env.example swarm/env/prod.env
    make bootstrap ENV=prod
    make deploy-core ENV=prod DOCKER_CONTEXT=cloudy-prod EDGE_HOST=root@192.168.50.250
    ```
+
+### Production migration status (completed)
+
+- Production Swarm now runs on `cloudy-prod-01` (LXC 250, `192.168.50.250`, manager/data) and `cloudy-prod-02` (LXC 251, `192.168.50.251`, worker) on `dc00`, with `/mnt/data` on CephFS (`/mnt/pve/cephfs/cloudy-prod`) and `/var/media` from the shared CIFS media mount.
+- The old host `cloudy.local` (LXC 906, `dc10`) is stopped with `onboot=0` and kept for rollback. `192.168.50.220` was added as `net1`/`eth1` on CT 250 so the existing OPNsense DNAT rules continue to reach the new edge without any router changes; public DNS still points at the same WAN IP.
+- All 18 production stacks are deployed. `monitoring` is deployed from `swarm/prometheus-grafana.yml`; `nodepad:latest` is loaded from the locally built image.
+- **Swarm VIP/IPVS is not available inside unprivileged Proxmox LXCs** (`operation not permitted` when Docker creates IPVS services). Use `tasks.<service>` DNS names for container-to-container connections instead of single-label service names (for example `DATABASE__HOSTNAME=tasks.postgres_db` in `swarm/env/prod.env`, `tasks.nextcloud_db`/`tasks.nextcloud_redis`, `tasks.docmost_redis`, `tasks.openwebui_chromadb`/`tasks.openwebui_ollama`). The services must share an overlay network for `tasks.*` DNS to resolve.
+- Remove search domains from the LXCs (`pct set <vmid> --delete searchdomain`): combined with public `*.furyhawk.lol` wildcard DNS, a search domain hijacks single-label lookups to the public IP.
+- Cutover record/rollback details and prod runbooks are in [.github/skills/cloudy-swarm/SKILL.md](.github/skills/cloudy-swarm/SKILL.md).
 
 The legacy `make deploy-<stack>` targets still use `swarm/.env` and the local Docker CLI; use `deploy-core` / `deploy-stack` with `ENV` and `DOCKER_CONTEXT` for the new LXC hosts.
 

@@ -20,6 +20,17 @@ all:
             traefik-public.traefik-public-certificates: "true"
             edge: "true"
             role: manager
+            # Stateful services with node-local volumes are pinned here so their
+            # volumes and placement stay together (added to their stacks as
+            # node.labels.data == true).
+            data: "true"
+            postgres.postgres_data: "true"
+            jellyfin.jellyfin_config: "true"
+            open_webui.open_webui: "true"
+            portainer.portainer-data: "true"
+            docmost.docmost_redis_data: "true"
+            searxng.redis: "true"
+            searxng.searxng_data: "true"
     swarm_workers:
       hosts:
         cloudy-prod-02:

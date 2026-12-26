@@ -18,6 +18,9 @@ services:
     networks:
       - traefik-public
     deploy:
+      placement:
+        constraints:
+          - node.role == manager
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -26,8 +29,4 @@ services:
         - traefik.http.routers.nodepad.rule=Host(`pad.${DOMAIN}`)
         - traefik.http.routers.nodepad.tls.certresolver=le
         - traefik.http.routers.nodepad.service=nodepad_app
-        - traefik.http.routers.nodepad-local.entrypoints=https
-        - traefik.http.routers.nodepad-local.rule=Host(`pad.${LOCALDOMAIN}`)
-        - traefik.http.routers.nodepad-local.tls=true
-        - traefik.http.routers.nodepad-local.service=nodepad_app
         - traefik.http.services.nodepad_app.loadbalancer.server.port=3000
