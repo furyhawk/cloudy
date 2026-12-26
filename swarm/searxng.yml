@@ -11,10 +11,6 @@ x-swarm-update: &swarm-update
     delay: 5s
     order: stop-first
 
-volumes:
-  # searxng_data: {}
-  valkey_data2: {}
-
 networks:
   searxng:
     driver: overlay
@@ -35,7 +31,7 @@ services:
       - SETUID
       - DAC_OVERRIDE
     volumes:
-      - valkey_data2:/data
+      - /mnt/data/searxng_valkey_data2:/data
     logging:
       driver: "json-file"
       options:
@@ -45,6 +41,9 @@ services:
       - searxng
     deploy:
       <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
 
   searxng:
     image: docker.io/searxng/searxng:latest

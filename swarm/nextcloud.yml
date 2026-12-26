@@ -20,7 +20,7 @@ services:
     hostname: db
     restart: always
     volumes:
-      - db:/var/lib/postgresql/data:Z
+      - /mnt/data/nextcloud_db:/var/lib/postgresql/data:Z
     environment:
       POSTGRES_DB: ${NEXTCLOUD_POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -49,7 +49,7 @@ services:
     hostname: cloud.${DOMAIN}
     restart: always
     volumes:
-      - nextcloud:/var/www/html:z
+      - /mnt/data/nextcloud_nextcloud:/var/www/html:z
       # NOTE: The `volumes` config of the `cron` and `app` containers must match
     environment:
       POSTGRES_HOST: tasks.nextcloud_db
@@ -146,7 +146,7 @@ services:
     image: nextcloud:apache
     restart: always
     volumes:
-      - nextcloud:/var/www/html:z
+      - /mnt/data/nextcloud_nextcloud:/var/www/html:z
       # NOTE: The `volumes` config of the `cron` and `app` containers must match
     entrypoint: /cron.sh
     networks:
@@ -159,10 +159,6 @@ services:
       placement:
         constraints:
           - node.labels.data == true
-
-volumes:
-  db:
-  nextcloud:
 
 networks:
   traefik-public:

@@ -18,14 +18,9 @@ all:
           swarm_advertise_addr: 192.168.50.250
           swarm_node_labels:
             traefik-public.traefik-public-certificates: "true"
-            # Stateful services with node-local volumes are pinned here so their
-            # volumes and placement stay together (added to their stacks as
-            # node.labels.data == true).
+            # Stateful services are pinned here (node.labels.data == true); their
+            # data lives on the shared /mnt/data CephFS bind mounts.
             data: "true"
-            postgres.postgres_data: "true"
-            jellyfin.jellyfin_config: "true"
-            open_webui.open_webui: "true"
-            portainer.portainer-data: "true"
     swarm_workers:
       hosts:
         cloudy-prod-02:

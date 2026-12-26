@@ -18,12 +18,6 @@ networks:
   traefik-public:
     external: true
 
-volumes:
-  open_webui: {}
-  chromadb: {}
-  ollama: {}
-  # hf-hub-cache: {}
-
 services:
   open_webui:
     image: ghcr.io/open-webui/open-webui:${WEBUI_DOCKER_TAG:-main}
@@ -46,7 +40,7 @@ services:
       - RAG_EMBEDDING_MODEL=nomic-embed-text-v1.5
       - RAG_EMBEDDING_MODEL_TRUST_REMOTE_CODE="True"
     volumes:
-      - open_webui:/app/backend/data
+      - /mnt/data/openwebui_open_webui:/app/backend/data
     expose:
       - ${OPEN_WEBUI_PORT:-8080}
     networks:
@@ -56,7 +50,7 @@ services:
       <<: *swarm-update
       placement:
         constraints:
-          - node.labels.open_webui.open_webui == true
+          - node.labels.data == true
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -76,7 +70,7 @@ services:
     hostname: chromadb
     image: chromadb/chroma:latest
     volumes:
-      - chromadb:/data
+      - /mnt/data/openwebui_chromadb:/data
     environment:
       - IS_PERSISTENT=TRUE
       - ALLOW_RESET=TRUE
@@ -91,7 +85,7 @@ services:
       <<: *swarm-update
       placement:
         constraints:
-          - node.labels.open_webui.open_webui == true
+          - node.labels.data == true
       replicas: 1
       restart_policy:
         condition: any
@@ -108,7 +102,7 @@ services:
     hostname: ollama
     image: ollama/ollama:latest
     volumes:
-      - ollama:/root/.ollama
+      - /mnt/data/openwebui_ollama:/root/.ollama
     expose:
       - 11434
     networks:
@@ -117,7 +111,7 @@ services:
       <<: *swarm-update
       placement:
         constraints:
-          - node.labels.open_webui.open_webui == true
+          - node.labels.data == true
       replicas: 1
       restart_policy:
         condition: any

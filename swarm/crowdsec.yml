@@ -48,8 +48,8 @@ services:
       # - /mnt/data/crowdsec/scenarios/http-ai-crawler.yaml:/etc/crowdsec/scenarios/http-ai-crawler.yaml:ro
       # Local scenario: ban IPs persistently requesting missing (404) routes
       - /mnt/data/crowdsec/scenarios/http-404-persistent.yaml:/etc/crowdsec/scenarios/http-404-persistent.yaml:ro
-      - crowdsec-db:/var/lib/crowdsec/data/
-      - crowdsec-config:/etc/crowdsec/
+      - /mnt/data/crowdsec_crowdsec-db:/var/lib/crowdsec/data/
+      - /mnt/data/crowdsec_crowdsec-config:/etc/crowdsec/
 
   traefik-bouncer:
     image: fbonalair/traefik-crowdsec-bouncer:latest
@@ -117,10 +117,6 @@ services:
       - '/var/run/docker.sock:/var/run/docker.sock:ro'
     tmpfs:
       - /run
-
-volumes:
-  crowdsec-db:
-  crowdsec-config:
 
 networks:
   crowdsec-internal:

@@ -18,13 +18,6 @@ x-environment: &app-environment
   STREAMLIT_BAI_SERVER_PORT: 8502
   GROQ_API_KEY: "${GROQ_API_KEY}"
 
-volumes:
-  # bai_cache: {}
-  jellyfin_config: {}
-  jellyfin_cache: {}
-  # adminer_data: {}
-  # privatebin_data: {}
-
 networks:
   traefik-public:
     external: true
@@ -110,8 +103,8 @@ services:
       - JELLYFIN_PublishedServerUrl=https://media.${DOMAIN}
     # user: "1000:1000"
     volumes:
-      - jellyfin_config:/config
-      - jellyfin_cache:/cache
+      - /mnt/data/apps_jellyfin_config:/config
+      - /mnt/data/apps_jellyfin_cache:/cache
       - type: bind
         source: ${MEDIADIR}
         target: /media
@@ -123,8 +116,7 @@ services:
       <<: *swarm-update
       placement:
         constraints:
-          - node.labels.jellyfin.jellyfin_config == true
-          # - node.labels.jellyfin.jellyfin_cache == true
+          - node.labels.data == true
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public

@@ -68,7 +68,7 @@ services:
       # - DOZZLE_REMOTE_HOST=tcp://<yourfirstdockernodehostnamehere>-doz_proxy:2375,tcp://<yourseconddockernodehostnamehere>-doz_proxy:2375,etc...
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - dozzle_data:/data
+      - /mnt/data/services_dozzle_data:/data
     networks:
       - traefik-public
     deploy:
@@ -164,8 +164,8 @@ services:
       # - RUSTFS_TLS_PATH=/opt/tls
       # - RUSTFS_OBS_ENDPOINT=http://otel-collector:4318
     volumes:
-      - rustfs_data:/data
-      - rustfs_logs:/app/logs
+      - /mnt/data/services_rustfs_data:/data
+      - /mnt/data/services_rustfs_logs:/app/logs
       # - rustfs_certs:/opt/tls # TLS configuration, you should create tls directory and put your tls files in it and then specify the path here
     networks:
       - traefik-public
@@ -284,7 +284,7 @@ services:
       TZ: Asia/Singapore
     command: ["postgres", "-c", "log_connections=on"]
     volumes:
-      - postgres_data18:/var/lib/postgresql
+      - /mnt/data/services_postgres_data18:/var/lib/postgresql
       # - ./config/postgresql.conf:/etc/postgresql.conf
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
@@ -302,7 +302,7 @@ services:
       <<: *swarm-update
       placement:
         constraints:
-          - node.labels.postgres.postgres_data == true
+          - node.labels.data == true
       labels:
         - traefik.enable=false
         - traefik.swarm.network=traefik-public
@@ -332,16 +332,6 @@ services:
         - traefik.http.routers.whoami-rtr.service=whoami-svc
         - traefik.http.services.whoami-svc.loadbalancer.server.port=80
 
-volumes:
-  # minio_data: {}
-  # neo4j_data: {}
-  # neo4j_logs: {}
-  dozzle_data: {}
-  rustfs_data: {}
-  rustfs_logs: {}
-  # rustfs_certs: {}
-  postgres_data: {}
-  postgres_data18: {}
 networks:
   net:
     driver: overlay

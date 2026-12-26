@@ -18,10 +18,6 @@ networks:
   traefik-public:
     external: true
 
-volumes:
-  ferretdb_data: {}
-  wekan_data: {}
-
 services:
   ferretdb:
     image: debian:bookworm-slim
@@ -80,7 +76,7 @@ services:
       retries: 40
       start_period: 30s
     volumes:
-      - ferretdb_data:/data
+      - /mnt/data/wekan_ferretdb_data:/data
     networks:
       - wekan
     deploy:
@@ -106,7 +102,7 @@ services:
       NODE_OPTIONS: --max-old-space-size=4096
       WITH_API: "true"
     volumes:
-      - wekan_data:/data
+      - /mnt/data/wekan_wekan_data:/data
     expose:
       - "8080"
     networks:

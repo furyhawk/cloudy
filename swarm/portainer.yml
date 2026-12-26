@@ -32,7 +32,7 @@ services:
     image: portainer/portainer-ce:sts
     command: -H tcp://tasks.agent:9001 --tlsskipverify
     volumes:
-      - portainer-data:/data
+      - /mnt/data/portainer_portainer-data:/data
     networks:
       - agent-network
       - traefik-public
@@ -40,7 +40,7 @@ services:
       <<: *swarm-update
       placement:
         constraints:
-          - node.labels.portainer.portainer-data == true
+          - node.labels.data == true
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -57,6 +57,3 @@ networks:
     attachable: true
   traefik-public:
     external: true
-
-volumes:
-  portainer-data:

@@ -11,10 +11,6 @@ x-swarm-update: &swarm-update
     delay: 5s
     order: stop-first
 
-volumes:
-  prometheus_data: {}
-  grafana_data: {}
-
 networks:
   traefik-public:
     external: true
@@ -30,7 +26,7 @@ services:
       - '--web.console.templates=/etc/prometheus/consoles'
       - '--web.enable-lifecycle'
     volumes:
-      - prometheus_data:/prometheus
+      - /mnt/data/monitoring_prometheus_data:/prometheus
       - /mnt/data/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     networks:
       - traefik-public
@@ -64,7 +60,7 @@ services:
       - GF_INSTALL_PLUGINS=${GRAFANA_PLUGINS:-}
       - GF_SERVER_ROOT_URL=https://grafana.${DOMAIN}
     volumes:
-      - grafana_data:/var/lib/grafana
+      - /mnt/data/monitoring_grafana_data:/var/lib/grafana
       - /mnt/data/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
       - /mnt/data/grafana/provisioning:/etc/grafana/provisioning:ro
       - /mnt/data/grafana/dashboards:/var/lib/grafana/dashboards:ro

@@ -25,9 +25,9 @@ The most important technical discovery was that **Docker Swarm VIP/IPVS does not
 | Prod `/mnt/data` | CephFS `cephfs`, host path `/mnt/pve/cephfs/cloudy-prod`, mounted as `/mnt/data` |
 | Prod media | `mp1: /mnt/media` on both CTs → `/var/media` (shared CIFS) |
 | Prod stacks | 18: `apps`, `authentik`, `cinder`, `core`, `crowdsec`, `docmost`, `emqx`, `forgejo`, `homeassistant`, `monitoring` (file `swarm/prometheus-grafana.yml`), `nextcloud`, `nodepad`, `openwebui`, `portainer`, `searxng`, `secondary`, `services`, `wekan` |
-| Stateful placement | Stateful volumes are on CT `250`'s RBD rootfs; services are pinned to `node.labels.data == true` or their existing specific labels |
+| Stateful placement | All stateful app data lives under `/mnt/data` (CephFS bind mounts named after the former Docker volumes); services remain pinned to `node.labels.data == true` |
 | Swarm deploy policy | Every prod stack defines `x-swarm-update` (`update_config`: parallelism 1, delay 10s, stop-first, `failure_action: rollback`, monitor 30s; `rollback_config`: parallelism 1, delay 5s, stop-first); live on all stacks |
-| Swarm node labels | Manager: `data=true`, `traefik-public.traefik-public-certificates=true`, and per-volume labels (`postgres.postgres_data`, `jellyfin.jellyfin_config`, `open_webui.open_webui`, `portainer.portainer-data`); worker has no custom labels. Unused `edge`/`role`/`searxng.*` labels and redundant Portainer/Blackbox manager constraints were removed. `docmost.docmost_redis_data` was dropped when Docmost Redis moved from its named volume to `/mnt/data/docmost_redis_data` |
+| Swarm node labels | Manager: `data=true`, `traefik-public.traefik-public-certificates=true`; worker has no custom labels. Unused `edge`/`role`/`searxng.*` and per-volume labels (`postgres.postgres_data`, `jellyfin.jellyfin_config`, `open_webui.open_webui`, `portainer.portainer-data`, `docmost.docmost_redis_data`) and redundant Portainer/Blackbox manager constraints were removed |
 | Monitoring probes | `monitoring_blackbox-exporter` probes 14 HTTP endpoints + `tasks.services_postgres_db:5432`; Prometheus config `/mnt/data/prometheus/prometheus.yml`, modules `/mnt/data/prometheus/blackbox.yml`; 18 targets up |
 | Traefik edge | `core_traefik` `traefik:v3.8.3`, host-mode ports `25, 80, 443, 587, 993, 995, 1883, 8033, 8082, 8083, 8084`; `/mnt/data/traefik/acme.json` has 70 valid certs (`0600`) |
 | LAN DNS (split-horizon) | Both Pi-holes (`.155`, `.240`): `dev.furyhawk.lol` → `192.168.50.241`; production zone `furyhawk.lol` (apex + subdomains) → `192.168.50.250` |
@@ -105,7 +105,7 @@ ssh root@dc10.lan 'pct status 906'
 
 - **Never use single-label service names or Swarm VIPs** in stack env/config. Use `tasks.<service>` names, and ensure both services share an overlay network (`traefik-public` or a dedicated common overlay).
 - **No LXC search domains.** Check `pct config 250 | grep searchdomain` and container `/etc/resolv.conf` after any LXC rebuild; there must be no `search` line.
-- **Docker data-root stays on RBD rootfs**, never on CephFS. Shared app data goes under `/mnt/data` via bind mounts; node-local state uses named volumes pinned to `node.labels.data == true`.
+- **Docker data-root stays on RBD rootfs**, never on CephFS. All stateful app data lives under `/mnt/data` via bind mounts (`/mnt/data/<volume-name>`), with services pinned to `node.labels.data == true`.
 - **Edit stack files locally in git**, copy to `/root/cloudy/swarm` on CT `250`, validate with `docker stack config`, then deploy. `swarm/env/prod.env` is gitignored; keep a secure copy outside the repo.
 - **Do not start legacy CT `906` while CT `250` has `192.168.50.220`.** Rollback requires stopping CT `250` and removing `net1` first.
 - **Do not edit `/mnt/data/traefik/acme.json` while Traefik is writing it**; keep it `0600` and single-writer.
@@ -159,7 +159,7 @@ ssh root@192.168.50.250 '
 4. Notes:
    - `monitoring` is deployed from `swarm/prometheus-grafana.yml`, stack name `monitoring`.
    - `nodepad:latest` is locally built and must be present on the node running it (manager); transfer with `docker save nodepad:latest | ssh root@192.168.50.250 'docker load'` or publish it to a registry.
-   - For new stateful data: add a placement constraint to the data node and use a named volume on CT `250`'s RBD rootfs, or a shared bind under `/mnt/data` for multi-node access.
+   - For new stateful data: add a placement constraint to the data node and use a shared bind mount under `/mnt/data` so data is independent of `node.labels.data` placement.
    - Any new service-to-service host must use `tasks.<service>`; add networks as needed and test DNS before exposing it.
    - Keep `traefik-public` created by the `core` stack; don't pre-create it in bootstrap.
    - For Traefik changes, force update carefully: `docker service update --force core_traefik`; healthcheck must stay `["CMD", "/usr/local/bin/traefik", "healthcheck", "--ping"]`.
@@ -231,11 +231,11 @@ curl -skI --resolve cloud.furyhawk.lol:443:101.100.160.113 https://cloud.furyhaw
 Current status: `pvesh get /cluster/backup` returns `[]` and `ha-manager status` shows no HA resources. Old CT `906` is the only rollback copy today.
 
 Design target:
-1. **CT `250` and `251` rootfs (includes Docker images and named volumes on CT `250` RBD):** schedule PBS or `vzdump` backups with retention. Note `mp0` has `backup=0`; `/mnt/data` is **not** included in the CT backup.
+1. **CT `250` and `251` rootfs (Docker images):** schedule PBS or `vzdump` backups with retention. Note `mp0` has `backup=0`; `/mnt/data` (all app state) is **not** included in the CT backup.
 2. **CephFS `/mnt/data`:** use CephFS snapshots (e.g. `ceph fs snap-schedule` if enabled on the directory/subvolume) or an offsite `restic`/`rsync` of `/mnt/pve/cephfs/cloudy-prod` plus config files. Exclude live `acme.json` from generic rsync overwrite, or snapshot at filesystem level; treat `acme.json` as a secret backup.
 3. **Config/repo:** keep `/root/cloudy/swarm` (including gitignored `env/prod.env`) and `/mnt/data/config`, `/mnt/data/traefik/acme.json`, `/mnt/data/grafana/provisioning`, `/mnt/data/prometheus/prometheus.yml`, and SSH/Proxmox config in a secure config backup.
 4. **Databases:** in addition to crash-consistent volume snapshots, run logical dumps (Postgres, Nextcloud, Authentik, Docmost, etc.) periodically; verify restore.
-5. **Restore runbook:** create a new LXC with `scripts/create-lxc-proxmox.sh` / Ansible inventory, restore CT rootfs + named volumes and `/mnt/data`, copy `acme.json` (0600), deploy stacks with env, verify hostnames; keep old CT `906` stopped until a restore test succeeds.
+5. **Restore runbook:** create a new LXC with `scripts/create-lxc-proxmox.sh` / Ansible inventory, restore CT rootfs and `/mnt/data`, copy `acme.json` (0600), deploy stacks with env, verify hostnames; keep old CT `906` stopped until a restore test succeeds.
 
 ### 6.7 Troubleshooting quick reference
 
