@@ -101,6 +101,7 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 - All 18 production stacks are deployed. `monitoring` is deployed from `swarm/prometheus-grafana.yml`; `nodepad:latest` is loaded from the locally built image.
 - **Swarm VIP/IPVS is not available inside unprivileged Proxmox LXCs** (`operation not permitted` when Docker creates IPVS services). Use `tasks.<service>` DNS names for container-to-container connections instead of single-label service names (for example `DATABASE__HOSTNAME=tasks.postgres_db` in `swarm/env/prod.env`, `tasks.nextcloud_db`/`tasks.nextcloud_redis`, `tasks.docmost_redis`, `tasks.openwebui_chromadb`/`tasks.openwebui_ollama`). The services must share an overlay network for `tasks.*` DNS to resolve.
 - Remove search domains from the LXCs (`pct set <vmid> --delete searchdomain`): combined with public `*.furyhawk.lol` wildcard DNS, a search domain hijacks single-label lookups to the public IP.
+- LAN DNS is split-horizon: both Pi-holes resolve `dev.furyhawk.lol` → `192.168.50.241` and production `furyhawk.lol` (apex + subdomains) → `192.168.50.250`, while public DNS still resolves to the WAN IP.
 - Cutover record/rollback details and prod runbooks are in [.github/skills/cloudy-swarm/SKILL.md](.github/skills/cloudy-swarm/SKILL.md).
 - See [plan/production-migration-after-action-report.md](plan/production-migration-after-action-report.md) for the after-action report and maintenance guide.
 

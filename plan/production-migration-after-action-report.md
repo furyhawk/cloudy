@@ -25,6 +25,7 @@ The most important technical discovery was that **Docker Swarm VIP/IPVS does not
 | Prod stacks | 18: `apps`, `authentik`, `cinder`, `core`, `crowdsec`, `docmost`, `emqx`, `forgejo`, `homeassistant`, `monitoring` (file `swarm/prometheus-grafana.yml`), `nextcloud`, `nodepad`, `openwebui`, `portainer`, `searxng`, `secondary`, `services`, `wekan` |
 | Stateful placement | Stateful volumes are on CT `250`'s RBD rootfs; services are pinned to `node.labels.data == true` or their existing specific labels |
 | Traefik edge | `core_traefik` `traefik:v3.8.3`, host-mode ports `25, 80, 443, 587, 993, 995, 1883, 8033, 8082, 8083, 8084`; `/mnt/data/traefik/acme.json` has 70 valid certs (`0600`) |
+| LAN DNS (split-horizon) | Both Pi-holes (`.155`, `.240`): `dev.furyhawk.lol` → `192.168.50.241`; production zone `furyhawk.lol` (apex + subdomains) → `192.168.50.250` |
 | Legacy host | LXC `906` (`dc10`, `192.168.50.220` configured but stopped), `onboot=0`, kept for rollback |
 | Current CT 250 usage | 147G used / 252G rootfs (~94G free), 2.7G used RAM of 8G |
 | Current CT 251 usage | 17G used / 79G rootfs (~58G free), 3.3G used RAM of 8G |
@@ -210,8 +211,9 @@ curl -skI --resolve cloud.furyhawk.lol:443:101.100.160.113 https://cloud.furyhaw
 - Both prod CTs live on `dc00`; a host reboot is a full production outage. Plan a maintenance window, ensure Ceph health, check whether Proxmox HA is enabled, and test live migration / failover on dev first. If CT live migration is used with Ceph RBD rootfs, verify `.220` alias, CephFS mount, and Traefik ports on the destination node before shifting traffic.
 
 **Pi-hole / DNS maintenance:**
-- Edit `/etc/dnsmasq.d/99-cloudy.conf` or run `make pihole ENV=dev` for dev; for prod record any wildcard changes needed on both `.155` and `.240`.
-- Pi-hole v6 requires `misc.etc_dnsmasq_d = true`; restart `pihole-FTL` after edits.
+- Both resolvers (`.155`, `.240`) are managed by `make pihole ENV=dev` (`ansible/Playbooks/pihole.yml`). `/etc/dnsmasq.d/99-cloudy.conf` resolves `dev.furyhawk.lol` → `192.168.50.241` and the production zone `furyhawk.lol` (apex + all subdomains) → `192.168.50.250` for LAN clients. Edit the Ansible template/inventory rather than only the live file so the next run does not overwrite the change.
+- The production entry is `address=` only (no `local=/furyhawk.lol/`) so MX/TXT/SRV lookups for the zone still go upstream; the dev entry keeps `local=/dev.furyhawk.lol/`.
+- Pi-hole v6 requires `misc.etc_dnsmasq_d = true`; restart `pihole-FTL` after edits (the playbook does this).
 - Replace OPNsense DHCP option 6 (`192.168.50.155` + `1.1.1.1`) with `.155` + `.240` when router access is available.
 
 ### 6.6 Backups and restore (currently a gap — implement first)

@@ -307,6 +307,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 - **LXC search domain removal:** `pct set <vmid> --delete searchdomain` and removing `search` from `/etc/resolv.conf` is required; with `*.furyhawk.lol` wildcard public DNS, a search domain makes single-label Docker service lookups resolve to `101.100.160.113`.
 - **Final sync/rollback:** both Docker daemons stopped for final `rsync -aHAX --numeric-ids --delete` of `/mnt/data` and the 21 named volumes; excluded new-prod config fixes (`/mnt/data/traefik/`, `/mnt/data/config/conf.php`, `/mnt/data/prometheus/prometheus.yml`, nextcloud `config/config.php`). Old CT 906 remains stopped with all old data; rollback is stop CT 250, delete `net1`, start CT 906.
 - **Validation:** 53/53 hostnames match pre-cutover HTTP status via `.220` and WAN IP; Prometheus targets (`crowdsec`, `prometheus`, `traefik`) up; Nextcloud `occ status` clean; Authentik server/worker healthy; `services_api_server` handled MQTT sensor POSTs after cutover.
+- **LAN DNS split-horizon:** both Pi-holes (`.155`, `.240`) now manage `address=/furyhawk.lol/192.168.50.250` alongside `address=/dev.furyhawk.lol/192.168.50.241` via `ansible/Playbooks/pihole.yml`; LAN clients resolve prod hostnames directly to the new edge while public DNS still points at the WAN IP.
 
 ## Files to add/change
 

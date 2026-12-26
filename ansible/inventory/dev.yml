@@ -14,6 +14,11 @@ all:
     traefik_dynamic_config_file: dev_services.yml
   children:
     dns:
+      vars:
+        # Production wildcard: LAN resolvers point prod hostnames at the new
+        # edge instead of hairpinning through the public WAN IP.
+        pihole_prod_zone: furyhawk.lol
+        pihole_prod_edge_ip: 192.168.50.250
       hosts:
         pihole:
           ansible_host: 192.168.50.155

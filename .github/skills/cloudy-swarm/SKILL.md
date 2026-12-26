@@ -54,7 +54,7 @@ The script defaults to `DISK_STORAGE=ceph_pool`; `/mnt/data` expects a mounted C
 ## Pi-hole DNS host
 
 - `pi.local` is `192.168.50.155` (hostname `pi`), Debian 13 trixie, Pi-hole v6 (Core v6.7, Web v6.6.2, FTL v6.9.1); standalone, not in Swarm. Its UI is routed at `pihole.furyhawk.lol` via `swarm/traefik/services.yml`.
-- The dev wildcard is configured: `/etc/dnsmasq.d/99-cloudy.conf` holds `address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/`, and `/etc/pihole/pihole.toml` has `misc.etc_dnsmasq_d = true` (set via `pihole-FTL --config misc.etc_dnsmasq_d true`). `listeningMode = "LOCAL"`. Resolves apex, subdomains, and deep names (`app.dev.furyhawk.lol`, `foo.bar.dev...` → `192.168.50.241`), AAAA is NODATA, other zones forward upstream.
+- Wildcards are configured on both resolvers in `/etc/dnsmasq.d/99-cloudy.conf`: `address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/`, plus `address=/furyhawk.lol/192.168.50.250` so LAN clients resolve production hostnames directly to the new prod edge instead of hairpinning through the public WAN IP. `/etc/pihole/pihole.toml` has `misc.etc_dnsmasq_d = true` (set via `pihole-FTL --config misc.etc_dnsmasq_d true`). `listeningMode = "LOCAL"`. Dev resolves apex, subdomains, and deep names to `.241`; prod apex and subdomains resolve to `.250`; AAAA is NODATA, other zones forward upstream.
 - Pi-hole v6 does **not** read `/etc/pihole/dnsmasq.d`; custom dnsmasq files belong in `/etc/dnsmasq.d` and require `misc.etc_dnsmasq_d = true` (or use `misc.dnsmasq_lines`). Always restart `pihole-FTL` after edits.
 - `ansible/Playbooks/pihole.yml` (via `make pihole ENV=dev`) is idempotent: it enables `misc.etc_dnsmasq_d` with `pihole-FTL --config`, sets `dns.upstreams` to `8.8.8.8`, `8.8.4.4`, writes `/etc/dnsmasq.d/99-cloudy.conf`, and restarts `pihole-FTL`. `ansible/inventory/dev.yml` uses `ansible_user: user` for the `pihole` host (`.155`), root for `pihole2` (`.240`), and `pihole_edge_ip: 192.168.50.241`.
 - Secondary resolver `pihole2`: `ssh root@192.168.50.240` (LXC 240, Pi-hole v6.7/FTL 6.9.1 installed via the official installer with a pre-seeded `/etc/pihole/pihole.toml` to take the non-interactive update path). Same wildcard and upstreams as `.155`; both `dig` outputs match.
@@ -69,6 +69,8 @@ ssh user@pi.local 'sudo pihole-FTL --config misc.etc_dnsmasq_d'
 ssh user@pi.local 'sudo cat /etc/dnsmasq.d/99-cloudy.conf'
 dig +short app.dev.furyhawk.lol @192.168.50.155
 dig +short app.dev.furyhawk.lol @192.168.50.240
+dig +short cloud.furyhawk.lol @192.168.50.155
+dig +short cloud.furyhawk.lol @192.168.50.240
 dig AAAA app.dev.furyhawk.lol @192.168.50.155
 dig @192.168.50.155 example.com
 ```

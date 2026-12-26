@@ -1,4 +1,6 @@
 # Managed by Ansible (ansible/Playbooks/pihole.yml)
-# Pi-hole is dnsmasq: answer the apex and every subdomain of the zone locally.
+# Pi-hole is dnsmasq: answer the dev zone locally and route the production zone
+# to the prod edge for LAN clients (address= only; other record types still go upstream).
 address=/{{ pihole_domain }}/{{ pihole_edge }}
 local=/{{ pihole_domain }}/
+address=/{{ pihole_prod_domain }}/{{ pihole_prod_edge }}

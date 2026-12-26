@@ -1,5 +1,5 @@
 ---
-# Configure the Pi-hole dnsmasq wildcard and upstream DNS for the dev domain.
+# Configure the Pi-hole dnsmasq wildcards (dev + prod) and upstream DNS.
 # Usage: ansible-playbook -i ansible/inventory/dev.yml ansible/Playbooks/pihole.yml
 - name: Configure Pi-hole wildcard DNS
   hosts: dns
@@ -8,6 +8,8 @@
   vars:
     pihole_domain: "{{ pihole_zone | default('dev.furyhawk.lol') }}"
     pihole_edge: "{{ pihole_edge_ip | default('192.168.50.241') }}"
+    pihole_prod_domain: "{{ pihole_prod_zone | default('furyhawk.lol') }}"
+    pihole_prod_edge: "{{ pihole_prod_edge_ip | default('192.168.50.250') }}"
     pihole_upstreams: "{{ pihole_dns_upstreams | default(['8.8.8.8', '8.8.4.4']) }}"
   tasks:
     - name: Detect Pi-hole v6 configuration
