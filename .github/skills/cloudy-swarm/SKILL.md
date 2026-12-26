@@ -24,6 +24,8 @@ This Mac has no Docker CLI. The live Docker Swarm runs on `cloudy.local` (`192.1
 - Ceph: 3 MONs (`dc00`, `dc09`, `dc10`), active MGR and MDS on `dc10`, 5 OSDs (3 on `dc10`, 1 on `dc00`, 1 on `dc09`). `ceph -s` currently reports `HEALTH_WARN` (insecure key types, older daemons). CRUSH rule `replicated_rule` chooses by host; `ceph_pool` is size 2 / min_size 2.
 - CephFS storage `cephfs` is registered cluster-wide (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) and active on `dc10`; `/mnt/pve/cephfs/cloudy-dev` exists, owned `100000:100000` for the unprivileged LXC idmap.
 - LXC `906` (`swarm`, running on `dc10`, `192.168.50.220`): Alpine, unprivileged, 6 cores / 23 GiB RAM, rootfs `ceph_pool:vm-906-disk-0` (258G), `mp1: /mnt/media` (CIFS share at `/var/media`).
+- LXC `241` (`cloudy-dev-01`, running on `dc10`, `192.168.50.241`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 12 GiB, rootfs `ceph_pool:vm-241-disk-0` (64G), `mp0: /mnt/pve/cephfs/cloudy-dev` → `/mnt/data` (CephFS). Bootstrapped: Docker 29.10.2, Swarm leader, labels `edge=true`, `role=manager`, `traefik-public.traefik-public-certificates=true`, overlay network `traefik-public`, `/mnt/data/config/traefik/services.yml`, `/mnt/data/traefik/acme.json` (0600).
+- LXC `240` (`pihole`, running on `dc10`, `192.168.50.240`): Debian 12, unprivileged, 1 core / 1 GiB, rootfs `ceph_pool:vm-240-disk-0` (8G); secondary Pi-hole v6 resolver.
 - LXC `105` (`nfs`, stopped on `dc10`, `192.168.50.225`): rootfs `ceph_pool:vm-105-disk-0`.
 
 Proxmox probes (read-only):
@@ -50,7 +52,9 @@ The script defaults to `DISK_STORAGE=ceph_pool`; `/mnt/data` expects a mounted C
 - `pi.local` is `192.168.50.155` (hostname `pi`), Debian 13 trixie, Pi-hole v6 (Core v6.7, Web v6.6.2, FTL v6.9.1); standalone, not in Swarm. Its UI is routed at `pihole.furyhawk.lol` via `swarm/traefik/services.yml`.
 - The dev wildcard is configured: `/etc/dnsmasq.d/99-cloudy.conf` holds `address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/`, and `/etc/pihole/pihole.toml` has `misc.etc_dnsmasq_d = true` (set via `pihole-FTL --config misc.etc_dnsmasq_d true`). `listeningMode = "LOCAL"`. Resolves apex, subdomains, and deep names (`app.dev.furyhawk.lol`, `foo.bar.dev...` → `192.168.50.241`), AAAA is NODATA, other zones forward upstream.
 - Pi-hole v6 does **not** read `/etc/pihole/dnsmasq.d`; custom dnsmasq files belong in `/etc/dnsmasq.d` and require `misc.etc_dnsmasq_d = true` (or use `misc.dnsmasq_lines`). Always restart `pihole-FTL` after edits.
-- `ansible/Playbooks/pihole.yml` (via `make pihole ENV=dev`) is idempotent: it enables `misc.etc_dnsmasq_d` with `pihole-FTL --config`, writes `/etc/dnsmasq.d/99-cloudy.conf`, and restarts `pihole-FTL`. `ansible/inventory/dev.yml` uses `ansible_user: user` for the `pihole` host and `pihole_edge_ip: 192.168.50.241`.
+- `ansible/Playbooks/pihole.yml` (via `make pihole ENV=dev`) is idempotent: it enables `misc.etc_dnsmasq_d` with `pihole-FTL --config`, sets `dns.upstreams` to `8.8.8.8`, `8.8.4.4`, writes `/etc/dnsmasq.d/99-cloudy.conf`, and restarts `pihole-FTL`. `ansible/inventory/dev.yml` uses `ansible_user: user` for the `pihole` host (`.155`), root for `pihole2` (`.240`), and `pihole_edge_ip: 192.168.50.241`.
+- Secondary resolver `pihole2`: `ssh root@192.168.50.240` (LXC 240, Pi-hole v6.7/FTL 6.9.1 installed via the official installer with a pre-seeded `/etc/pihole/pihole.toml` to take the non-interactive update path). Same wildcard and upstreams as `.155`; both `dig` outputs match.
+- DHCP: OPNsense (`192.168.50.1`, web UI reachable, no SSH/API access) hands out DNS `192.168.50.155` and `1.1.1.1` (`ipconfig getpacket en0` → `domain_name_server`). `1.1.1.1` lacks the wildcard and answers `dev.furyhawk.lol` with the public `101.100.160.113`; change OPNsense DHCPv4 LAN DNS servers to `192.168.50.155, 192.168.50.240`.
 - `pihole status` / `pihole -v` warn that `pihole.toml` is unreadable without `sudo`; use `sudo pihole ...` for full output.
 
 Pi-hole probes:
@@ -60,7 +64,7 @@ ssh user@pi.local 'pihole status && pihole -v'
 ssh user@pi.local 'sudo pihole-FTL --config misc.etc_dnsmasq_d'
 ssh user@pi.local 'sudo cat /etc/dnsmasq.d/99-cloudy.conf'
 dig +short app.dev.furyhawk.lol @192.168.50.155
-dig +short dev.furyhawk.lol @192.168.50.155
+dig +short app.dev.furyhawk.lol @192.168.50.240
 dig AAAA app.dev.furyhawk.lol @192.168.50.155
 dig @192.168.50.155 example.com
 ```

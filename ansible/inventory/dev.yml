@@ -1,8 +1,9 @@
 ---
 # Dev environment inventory for the Proxmox LXC migration.
 # Keep hostnames equal to the LXC hostnames so Swarm node labels match.
-# The Pi-hole entry points at the existing LAN resolver; change it to the new
-# pihole LXC IP (192.168.50.240) if you provision a dedicated one.
+# `pihole` is the existing LAN Pi-hole (`pi.local`); `pihole2` is the secondary
+# resolver in LXC 240 (`pihole` on Proxmox) so clients with two DHCP resolvers
+# get the same dev wildcard from either.
 all:
   vars:
     ansible_user: root
@@ -19,6 +20,11 @@ all:
           pihole_edge_ip: 192.168.50.241
           # Pi-hole v6 reads /etc/dnsmasq.d only with misc.etc_dnsmasq_d = true
           # (the playbook enables it via pihole-FTL --config)
+          pihole_dnsmasq_conf_path: /etc/dnsmasq.d/99-cloudy.conf
+        pihole2:
+          ansible_host: 192.168.50.240
+          pihole_zone: dev.furyhawk.lol
+          pihole_edge_ip: 192.168.50.241
           pihole_dnsmasq_conf_path: /etc/dnsmasq.d/99-cloudy.conf
     swarm_managers:
       hosts:

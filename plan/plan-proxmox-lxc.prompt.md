@@ -56,7 +56,7 @@ Scale-out is horizontal: add an unprivileged LXC on another Proxmox node, run th
 | --- | --- | --- |
 | Orchestrator | Keep **Docker Swarm** (existing stack format) | core.yml and all stacks are Swarm-native; no migration to k8s needed for this goal. |
 | LXC type | **Unprivileged** Debian 12/13 LXC, `features: nesting=1,keyctl=1` | Docker/Swarm inside LXC needs nesting and keyctl; unprivileged avoids privileged-container risk. |
-| Dev layout | 2 LXCs on proxmox00: `pihole` (no Docker; reuse existing `.155` Pi-hole if standalone) + `cloudy-dev-01` (single-node Swarm manager + edge + apps) | Small footprint for local dev while preserving the multi-node design. DNS stays independent of Docker/Swarm. |
+| Dev layout | On `dc10`: `pihole` LXC 240 as secondary resolver (primary stays the existing `.155` Pi-hole at `pi.local`) + `cloudy-dev-01` LXC 241 (single-node Swarm manager + edge + apps) | Small footprint for local dev while preserving the multi-node design. DNS stays independent of Docker/Swarm, and two matching resolvers cover DHCP failover. |
 | Prod layout | Dedicated Swarm on proxmox01: `cloudy-prod-01` (manager + edge) + worker LXC(s); optionally 3 managers for quorum | Separate blast radius, security posture and upgrade cadence; same repo/stacks promoted via env. |
 | Local domain | Owned domain subdomain: `dev.furyhawk.lol` (dev), `furyhawk.lol` (prod). No `.local` | Allows public-CA issuance via DNS-01 and matches prod naming; `.local` is mDNS and has TLS/interop issues. One `DOMAIN` per environment. |
 | DNS | **Pi-hole** (existing `192.168.50.155` or dedicated LXC) with dnsmasq wildcard `address=/dev.furyhawk.lol/<edge IP>`; OPNsense/Unbound or Technitium only as secondary/fallback | Pi-hole is already on the LAN at `.155`; one dnsmasq line covers apex + all subdomains, so zero DNS change per new service. Not inside Swarm. |
@@ -73,8 +73,8 @@ Scale-out is horizontal: add an unprivileged LXC on another Proxmox node, run th
 
 | VMID | Proxmox | Name | Role | vCPU / RAM / Disk | IP | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 240 | proxmox00 | `pihole` | DNS resolver (optional: reuse existing Pi-hole at `.155`) | 1 / 512M / 4G | 192.168.50.240 (or existing `.155`) | No Docker; systemd/standalone Pi-hole. If reusing `.155`, skip this LXC and only add the dnsmasq wildcard there |
-| 241 | proxmox00 | `cloudy-dev-01` | Swarm single manager, Traefik edge, all dev stacks | 4 / 12G / 64G | 192.168.50.241 | `mp0` `/mnt/data` (CephFS) |
+| 240 | dc10 | `pihole` | Secondary DNS resolver (primary stays the existing `.155` Pi-hole) | 1 / 1024M / 8G | 192.168.50.240 | Provisioned: no Docker, Pi-hole v6 (Core v6.7 / FTL v6.9.1), same upstreams (`8.8.8.8`, `8.8.4.4`) and same dev wildcard as `.155`. Gives DHCP failover a matching second resolver |
+| 241 | dc10 | `cloudy-dev-01` | Swarm single manager, Traefik edge, all dev stacks | 4 / 12G / 64G | 192.168.50.241 | Provisioned + bootstrapped (Swarm leader, labels, `traefik-public` network, `mp0` `/mnt/data` CephFS) |
 | 250 | proxmox01 | `cloudy-prod-01` | Prod Swarm manager + edge | 4 / 8G / 64G | 192.168.50.250 | `mp0` shared `/mnt/data` (CephFS) |
 | 251 | proxmox01 | `cloudy-prod-02` | Prod Swarm worker | 4 / 8G / 64G | 192.168.50.251 | Optional scale-out, same CephFS mount |
 | (optional) | proxmox00/01 | `cloudy-prod-03` | Prod third manager (quorum) | 2 / 4G / 32G | 192.168.50.252 | Only for HA quorum |
@@ -142,12 +142,9 @@ Notes:
   - DHCP: either keep OPNsense DHCP (recommended; only change handed-out DNS) or enable Pi-hole DHCP after disabling OPNsense DHCP to avoid two DHCP servers. Configure Pi-hole conditional forwarding only if router-local hostnames are needed.
   - Pi-hole filtering can break app telemetry/API domains; allowlist `dev.furyhawk.lol` and any required service domains when diagnosing. The Pi-hole Web UI is already routed at `pihole.furyhawk.lol` via [swarm/traefik/services.yml](../swarm/traefik/services.yml); protect it with admin auth/Authentik.
   - Firewall/listen: allow 53 TCP/UDP from the LAN/VLAN only; avoid "Permit all origins" unless a Docker network truly needs it; never expose Pi-hole to WAN.
-- Secondary resolver (optional but recommended): OPNsense Unbound with the same wildcard, since DHCP can hand out two resolvers:
-  ```
-  local-zone: "dev.furyhawk.lol." redirect
-  local-data: "dev.furyhawk.lol. IN A 192.168.50.241"
-  ```
-  (`redirect` answers every name in the zone with the apex local-data; verify in OPNsense custom options UI.) Or a second Pi-hole; both resolvers must carry the identical wildcard or clients with failover will intermittently fail local names.
+- Secondary resolver: provisioned as a second Pi-hole v6 in LXC `240` (`192.168.50.240`, inventory host `pihole2`) — identical wildcard (`address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/`) and upstreams (`8.8.8.8`, `8.8.4.4`), managed by `ansible/Playbooks/pihole.yml`. Both resolvers must carry the identical wildcard or clients with failover will intermittently fail local names.
+  - DHCP option 6 (OPNsense, `192.168.50.1`) currently hands out `192.168.50.155` and `1.1.1.1`. The public `1.1.1.1` has no wildcard and answers `dev.furyhawk.lol` with the public `101.100.160.113`, so set OPNsense `Services > DHCPv4 > [LAN] > DNS servers` to `192.168.50.155` and `192.168.50.240` (drop `1.1.1.1`) and renew leases. There is no OPNsense API/SSH access from this repo/automation yet — this one change is manual.
+  - OPNsense Unbound (`local-zone`/`local-data` with the same wildcard) remains an alternative secondary if no second Pi-hole is wanted.
 - Never run the primary resolver inside the Swarm/edge LXC; if the existing `.155` Pi-hole lives on the old `cloudy.local` host being decommissioned, migrate it to its own LXC first.
 - Flat hostnames only (`app.dev.furyhawk.lol`); a single wildcard label does not cover `a.b.dev.furyhawk.lol`.
 - Retire `.local` for service hostnames (`LOCALDOMAIN=$(hostname).local` in `99profile.sh`). For dev, set `DOMAIN=dev.furyhawk.lol`; either map `LOCALDOMAIN` to the same value or remove the dual `DOMAIN`/`LOCALDOMAIN` router labels during cleanup (duplicate rules with different auth middleware are a security footgun — e.g. dozzle has `authentik-fwd` on DOMAIN and `admin-auth` on LOCALDOMAIN).
@@ -297,7 +294,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 ## Implementation phases
 
 1. **Foundation**: Proxmox host prep (modules/sysctl/firewall/backups), OpenTofu (or script) creating `pihole` (unless reusing `.155`) + `cloudy-dev-01`, Ansible base/Docker/Swarm bootstrap, labels, `traefik-public` network.
-2. **DNS**: add the Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/192.168.50.241` (existing `.155` or new `pihole` LXC), wire DHCP option 6 to Pi-hole (OPNsense DHCP stays if preferred), verify from a LAN client; mirror the wildcard on a secondary resolver if used. Wildcard applied on the existing `.155` Pi-hole (`pi.local`) via `make pihole ENV=dev` — `address=/dev.furyhawk.lol/192.168.50.241` + `local=/dev.furyhawk.lol/` in `/etc/dnsmasq.d/99-cloudy.conf` with `misc.etc_dnsmasq_d = true`; verified apex, subdomain and deep names → `.241`, AAAA NODATA, upstream forwarding intact. Remaining: DHCP DNS (option 6) wiring and optional secondary resolver.
+2. **DNS**: add the Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/192.168.50.241`, wire DHCP option 6 to Pi-hole (OPNsense DHCP stays if preferred), verify from a LAN client, and mirror the wildcard on a secondary resolver. Done: wildcard on `.155` (`pi.local`) and on the new secondary `.240` (`pihole2`, LXC 240, Pi-hole v6) via `make pihole ENV=dev`, both with `misc.etc_dnsmasq_d = true` and `/etc/dnsmasq.d/99-cloudy.conf`; verified apex, subdomain and deep names → `.241`, AAAA NODATA, upstream forwarding intact from both. Remaining: OPNsense DHCP option 6 lists `.155` + `1.1.1.1` — replace `1.1.1.1` with `.240` in the OPNsense UI (no API/SSH access available) and renew client leases.
 3. **TLS**: obtain DNS provider API token (or deploy step-ca), choose challenge, prepare `/mnt/data/traefik/acme.json` (`0600`).
 4. **Parameterize stack**: env files, `core.yml` ACME/image/health/update/acme-mount changes, makefile contexts/ENV, remove profile dependency.
 5. **Deploy dev**: deploy `core`, then existing stacks; fix hardcoded IPs; migrate data; validate end-to-end.
@@ -310,7 +307,7 @@ Placement labels: `edge=true` (Traefik), `role=app`, `data=true`; use `deploy.pl
 | --- | --- | --- |
 | `scripts/create-lxc-proxmox.sh` | **New (done)** | Idempotent `pct` provisioner with profiles `pihole`, `dev`, `dev-worker`, `prod-manager`, `prod-worker`; Ceph defaults (`ceph_pool` RBD rootfs, `/mnt/pve/cephfs/cloudy-<env>` data mount) with a CephFS-mount guard; OpenTofu `bpg/proxmox` remains an optional future replacement |
 | `ansible/Playbooks/proxmox-lxc.yml` | **New (done)** | Bootstrap, Docker install, Swarm init/join, labels, mounts, config copy |
-| `ansible/Playbooks/pihole.yml`, `ansible/Playbooks/templates/99-cloudy.conf.j2` | **New (done)** | Pi-hole dnsmasq wildcard `address=/dev.furyhawk.lol/{{ edge_ip }}` (applied to `.155` or the `pihole` LXC) |
+| `ansible/Playbooks/pihole.yml`, `ansible/Playbooks/templates/99-cloudy.conf.j2` | **New (done)** | Pi-hole v6 setup: enables `misc.etc_dnsmasq_d`, sets `dns.upstreams`, installs wildcard `address=/dev.furyhawk.lol/{{ edge_ip }}`; applied idempotently to `.155` (`pihole`) and secondary `.240` (`pihole2`) |
 | `ansible/Playbooks/templates/docker-daemon.json.j2` | **New (done)** | Docker log rotation / daemon defaults |
 | `ansible/inventory/dev.yml`, `ansible/inventory/prod.yml` | **New (done)** | Node inventory with roles/labels |
 | `swarm/core.yml` | **Modify (done)** | Env-driven ACME flags, pinned image, acme bind mount, healthcheck, update_config, resource limits |

@@ -47,17 +47,19 @@ docker service logs core_traefik --details
 ## Proxmox LXC Deployment (Migration Path)
 Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 
-1. Provision the Pi-hole and dev Swarm LXCs on the Proxmox host (skip `--pihole` if reusing the existing Pi-hole at `192.168.50.155`):
+1. Provision the secondary Pi-hole and dev Swarm LXCs on the Proxmox host `dc10` (the primary resolver stays the existing Pi-hole at `192.168.50.155`):
    ```bash
-   PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --pihole
-   PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --dev
+   PVE_HOST=root@dc10.lan SSH_KEY=~/.ssh/id_ed25519.pub MEMORY_MB=1024 DISK_SIZE=8 ./scripts/create-lxc-proxmox.sh --pihole
+   PVE_HOST=root@dc10.lan SSH_KEY=~/.ssh/id_ed25519.pub ./scripts/create-lxc-proxmox.sh --dev
    ```
+   This creates `pihole` (LXC 240, `192.168.50.240`) and `cloudy-dev-01` (LXC 241, `192.168.50.241`). Install Pi-hole in the new `pihole` LXC with the official installer before step 2.
    LXCs default to a Ceph RBD rootfs (`DISK_STORAGE=ceph_pool`) and a CephFS `/mnt/data` mount (`DATA_PATH=/mnt/pve/cephfs/cloudy-<env>`). On cluster `norfolk`, `ceph_pool` and the `cephfs` storage are registered and active (`cephfs` mounts at `/mnt/pve/cephfs`), and `/mnt/pve/cephfs/cloudy-dev` is chowned `100000:100000` for the unprivileged container idmap. On another cluster register CephFS first (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) or override `DISK_STORAGE`/`DATA_PATH`.
-2. Configure the Pi-hole wildcard (`*.dev.furyhawk.lol -> 192.168.50.241`) and confirm the inventory host/vars in `ansible/inventory/dev.yml`:
+2. Configure the Pi-hole wildcard (`*.dev.furyhawk.lol -> 192.168.50.241`) and upstreams on both resolvers (`pihole` = `.155`, `pihole2` = `.240`) using `ansible/inventory/dev.yml`:
    ```bash
    make pihole ENV=dev
    ```
-   If you provisioned a new `pihole` LXC instead of reusing `192.168.50.155`, install Pi-hole in it first (official installer); the playbook only manages the dnsmasq drop-in. Pi-hole v6 ignores `/etc/dnsmasq.d` until `misc.etc_dnsmasq_d = true` is set in `/etc/pihole/pihole.toml`; the playbook enables this with `pihole-FTL --config misc.etc_dnsmasq_d true` and restarts `pihole-FTL`.
+   The playbook enables `misc.etc_dnsmasq_d` (`pihole-FTL --config misc.etc_dnsmasq_d true`), sets `dns.upstreams` (`8.8.8.8`, `8.8.4.4`), writes `/etc/dnsmasq.d/99-cloudy.conf` and restarts `pihole-FTL`; Pi-hole v6 ignores `/etc/dnsmasq.d` until `etc_dnsmasq_d` is true. It is idempotent on both hosts.
+   Then update OPNsense DHCP (`Services > DHCPv4 > LAN > DNS servers`) from `192.168.50.155, 1.1.1.1` to `192.168.50.155, 192.168.50.240` so failover also resolves the dev wildcard, and renew client leases.
 3. Create the per-environment files from the examples and fill in secrets (they are gitignored):
    ```bash
    cp swarm/env/common.env.example swarm/env/common.env
