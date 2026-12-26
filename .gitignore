@@ -169,7 +169,7 @@ cython_debug/
 # production.yml
 
 cache/
-config/
+/config/
 data-node/
 meili_data*/
 privatebin-data/

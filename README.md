@@ -5,9 +5,7 @@
 Personal home-server and lab infrastructure: Docker Compose for local services, Docker Swarm stacks for production, plus Proxmox LXC provisioning, Ansible automation, and Kubernetes/Helm experiments. [Traefik](https://traefik.io/) fronts the Swarm stacks with Let's Encrypt certificates, CrowdSec protection, and split-horizon DNS via Pi-hole.
 
 - [AI](https://bot.furyhawk.lol/): Openwebui.
-- ~~[Chat](https://chat.furyhawk.lol/): Chat with AI.~~
 - [Stock Analysis Assistant](https://fin.furyhawk.lol/): AI assistant using GROQ and llama3.
-- ~~[Redlib](https://redlib.furyhawk.lol/): Reddit libre.~~
 - [Blog](https://info.furyhawk.lol/)
 - [Beyond All Information](https://bai.furyhawk.lol/): analyse your [Beyond All Reason](https://www.beyondallreason.info/) games.
 - [CheatSheets](https://cheat.furyhawk.lol/): Collection of cheatsheets.
@@ -60,7 +58,7 @@ make deploy-stack ENV=dev STACK=apps SWARM_HOST=root@192.168.50.241
 
 Use `tasks.<service>` names for container-to-container connections: Swarm VIP/IPVS is not available in unprivileged Proxmox LXCs. Legacy `swarm/.env` is used as a fallback when the env file is missing.
 
-## Production Deployment
+## Local Compose Deployment
 1. `git clone https://github.com/furyhawk/cloudy.git`
 2. `cd cloudy`
 3. `git submodule update --init --recursive`
@@ -126,7 +124,7 @@ make backup-path BACKUP_PATH=/mnt/data/<dir> SWARM_HOST=root@192.168.50.250
 ```
 Deploy targets deploy the current working tree and validate `docker stack config` first; set `PULL=1` to run `git pull` before deploying and `PRUNE=1` to pass `--prune`. Remote deploys copy the stack file to `REMOTE_DIR` (`/root/cloudy` by default) and expect the stack env there (`make sync-env ENV=prod SWARM_HOST=root@192.168.50.250` copies it with `0600`).
 
-## Proxmox LXC Deployment (Migration Path)
+## Proxmox LXC Deployment
 Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 
 1. Provision the secondary Pi-hole and dev Swarm LXCs on the Proxmox host `dc10` (the primary resolver stays the existing Pi-hole at `192.168.50.155`):
@@ -183,7 +181,7 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
    make deploy-core ENV=prod SWARM_HOST=root@192.168.50.250
    ```
 
-### Production migration status (completed)
+### Production Swarm status
 
 - Production Swarm now runs on `cloudy-prod-01` (LXC 250, `192.168.50.250`, manager/data) and `cloudy-prod-02` (LXC 251, `192.168.50.251`, worker) on `dc00`, with `/mnt/data` on CephFS (`/mnt/pve/cephfs/cloudy-prod`) and `/var/media` from the shared CIFS media mount.
 - The old host `cloudy.local` (LXC 906, `dc10`) is stopped with `onboot=0` and kept for rollback. `192.168.50.220` was added as `net1`/`eth1` on CT 250 so the existing OPNsense DNAT rules continue to reach the new edge without any router changes; public DNS still points at the same WAN IP.
@@ -343,22 +341,22 @@ make deploy-core
 Re-enable by setting `TRAEFIK_HTTPS_MIDDLEWARES=crowdsec-bouncer@swarm` in the
 active env file and redeploying core after the bouncer is registered.
 
-### Notes:
+## Traefik Notes
+
+### Basic-auth hashes
+When referencing basic-auth password hashes in Compose labels, double every `$` so Compose does not interpolate the hash. Do not double them when they are not evaluated, such as in Ansible's `docker_container` module.
+
+```bash
+echo $(htpasswd -nB user) | sed -e s/\\$/\\$\\$/g
+```
+
 ```yaml
-# Declaring the user list
-#
-# Note: when used in docker-compose.yml all dollar signs in the hash need to be doubled for escaping.
-# To create user:password pair, it's possible to use this command:
-# echo $(htpasswd -nB user) | sed -e s/\\$/\\$\\$/g
-#
-# Also note that dollar signs should NOT be doubled when they not evaluated (e.g. Ansible docker_container module).
 labels:
   - "traefik.http.middlewares.test-auth.basicauth.users=test:$$apr1$$H6uskkkW$$IgXLP6ewTrSuBkTrqE8wj/,test2:$$apr1$$d9hr9HBB$$4HxwgUir3HP4EsggP/QNo0"
 ```
 
-### TODO:
-
-middleware:
+### Security headers
+Reference values for a Traefik headers middleware:
 ```
 # Enable HTTP Strict Transport Security (HSTS) to force clients to always connect via HTTPS
 Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
