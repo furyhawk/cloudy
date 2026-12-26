@@ -54,35 +54,39 @@ scrape_configs:
   # redirects and auth-protected dashboards (301/302/401/403).
   - job_name: 'blackbox-http'
     metrics_path: /probe
+    scrape_timeout: 15s
     params:
       module: [http_healthy]
     static_configs:
       - targets:
-          - cloud.furyhawk.lol
-          - dashboard.furyhawk.lol
-          - authentik.furyhawk.lol
-          - doc.furyhawk.lol
-          - board.furyhawk.lol
-          - forge.furyhawk.lol
-          - media.furyhawk.lol
-          - bin.furyhawk.lol
-          - bot.furyhawk.lol
-          - api.furyhawk.lol
-          - grafana.furyhawk.lol
-          - prometheus.furyhawk.lol
-          - home.furyhawk.lol
-          - log.furyhawk.lol
+          - https://cloud.furyhawk.lol
+          - https://dashboard.furyhawk.lol
+          - https://authentik.furyhawk.lol
+          - https://doc.furyhawk.lol
+          - https://board.furyhawk.lol
+          - https://forge.furyhawk.lol
+          - https://media.furyhawk.lol
+          - https://bin.furyhawk.lol
+          - https://bot.furyhawk.lol
+          - https://api.furyhawk.lol
+          - https://grafana.furyhawk.lol
+          - https://prometheus.furyhawk.lol
+          - https://home.furyhawk.lol
+          - https://log.furyhawk.lol
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target
-      - source_labels: [__param_target]
+      - source_labels: [__address__]
+        regex: 'https?://(.+)'
         target_label: instance
+        replacement: '$1'
       - target_label: __address__
         replacement: tasks.monitoring_blackbox-exporter:9115
 
   # TCP probe for the primary Postgres task.
   - job_name: 'blackbox-tcp'
     metrics_path: /probe
+    scrape_timeout: 15s
     params:
       module: [tcp_connect]
     static_configs:

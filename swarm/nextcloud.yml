@@ -46,7 +46,9 @@ services:
 
   nextcloud:
     image: nextcloud:apache
-    hostname: cloud.${DOMAIN}
+    # Do not use the public FQDN as the container hostname: Docker DNS on the
+    # traefik-public overlay would then hijack cloud.<domain> for probes/apps.
+    hostname: nextcloud
     restart: always
     volumes:
       - /mnt/data/nextcloud_nextcloud:/var/www/html:z

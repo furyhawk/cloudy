@@ -2,11 +2,14 @@
 modules:
   http_healthy:
     prober: http
-    timeout: 5s
+    timeout: 10s
     http:
       method: GET
       preferred_ip_protocol: ip4
+      # Each target is probed directly over HTTPS; auth redirects (302) are
+      # valid outcomes, so do not follow redirect chains through Authentik.
+      follow_redirects: false
       valid_status_codes: [200, 301, 302, 401, 403]
   tcp_connect:
     prober: tcp
-    timeout: 5s
+    timeout: 10s

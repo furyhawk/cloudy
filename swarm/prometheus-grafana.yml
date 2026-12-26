@@ -165,6 +165,11 @@ services:
     image: prom/blackbox-exporter:latest
     command:
       - '--config.file=/etc/blackbox_exporter/config.yml'
+    # Resolve probes through the LAN Pi-holes so they hit the local Traefik
+    # edge (split-horizon) instead of hairpinning through the WAN NAT.
+    dns:
+      - ${PROBE_DNS:-192.168.50.155}
+      - ${PROBE_DNS_ALT:-192.168.50.240}
     logging:
       driver: "json-file"
       options:
@@ -178,3 +183,6 @@ services:
       <<: *swarm-update
       mode: replicated
       replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
