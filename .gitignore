@@ -187,3 +187,6 @@ kubernetes/config/
 kubernetes/_out/
 swarm/seafile/seafile-data/
 swarm/seafile/seafile-mysql/db/
+
+# Mailserver runtime config (copy from swarm/mailserver/docker-mailserver.env.example)
+swarm/mailserver/docker-mailserver.env

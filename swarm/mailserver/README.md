@@ -4,7 +4,7 @@ This stack uses Docker Mailserver and can reuse the certificate issued by Traefi
 
 ## 1) Configure mail domain
 
-Edit [swarm/mailserver/docker-mailserver.env](swarm/mailserver/docker-mailserver.env):
+Copy [docker-mailserver.env.example](docker-mailserver.env.example) to `/mnt/data/docker-mailserver/docker-mailserver.env` on the Swarm host (or `swarm/mailserver/docker-mailserver.env` locally) and edit:
 
 - OVERRIDE_HOSTNAME: mail host FQDN (`mail.furyhawk.lol`)
 - POSTMASTER_ADDRESS: postmaster mailbox (`postmaster@furyhawk.lol`)
