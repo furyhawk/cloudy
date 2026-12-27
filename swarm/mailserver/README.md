@@ -4,25 +4,27 @@ This stack uses Docker Mailserver and can reuse the certificate issued by Traefi
 
 ## 1) Configure mail domain
 
-Copy [docker-mailserver.env.example](docker-mailserver.env.example) to `/mnt/data/docker-mailserver/docker-mailserver.env` on the Swarm host (or `swarm/mailserver/docker-mailserver.env` locally) and edit:
+Copy [docker-mailserver.env.example](docker-mailserver.env.example) to `swarm/mailserver/docker-mailserver.env` (gitignored) and edit:
 
 - OVERRIDE_HOSTNAME: mail host FQDN (`mail.furyhawk.lol`)
 - POSTMASTER_ADDRESS: postmaster mailbox (`postmaster@furyhawk.lol`)
 - SSL_TYPE: `letsencrypt` (reads Traefik's `acme.json`; no manual certificate files)
 
+`make deploy-mailserver` runs `setup-mailserver`, which syncs `swarm/mailserver/docker-mailserver.env` to `/mnt/data/docker-mailserver/docker-mailserver.env` (mode `0600`) on the Swarm host before deploying. If the local file is absent, the existing host copy is used.
+
 ### Outbound relay workaround (when Gmail rejects direct SMTP)
 
 If direct delivery is rejected (for example Gmail requiring PTR/reputation or a blocked port 25), relay all outbound mail through an authenticated SMTP provider.
 
-Set these variables in `swarm/env/prod.env` (and `dev.env` for dev):
+Set these directly in `swarm/mailserver/docker-mailserver.env` (gitignored; synced to the host by `make setup-mailserver`/`make deploy-mailserver`):
 
-- `MAIL_RELAY_HOST`: the relay host in brackets, e.g. `[smtp.provider.com]:587` (brackets tell Postfix not to MX-lookup the relay).
-- `MAIL_RELAY_USER`: the relay account username.
-- `MAIL_RELAY_PASSWORD`: the relay account password.
+- `DEFAULT_RELAY_HOST`: the relay host in brackets, e.g. `[smtp-relay.brevo.com]:587` (brackets tell Postfix not to MX-lookup the relay).
+- `RELAY_USER`: the relay account username.
+- `RELAY_PASSWORD`: the relay SMTP key/password (for Brevo, the SMTP key, not the API key or account password).
 
-[swarm/mailserver.yml](../mailserver.yml) maps them to Docker Mailserver's `DEFAULT_RELAY_HOST`, `RELAY_USER`, and `RELAY_PASSWORD` environment variables. Port 587 uses STARTTLS; if the provider requires implicit TLS on port 465, set `MAIL_RELAY_HOST='[smtp.provider.com]:465'` and add `smtp/unix/smtp_tls_wrappermode=yes` to `/mnt/data/docker-mailserver/config/postfix-master.cf`.
+Port 587 uses STARTTLS; if the provider requires implicit TLS on port 465, use `[host]:465` and add `smtp/unix/smtp_tls_wrappermode=yes` to `/mnt/data/docker-mailserver/config/postfix-master.cf`.
 
-Also add the provider's SPF `include:` to the domain SPF TXT record and any provider DKIM records to Namecheap. Verify delivery with `docker exec <mailserver_mail_container> postqueue -p` and `docker service logs mailserver_mail`. If you instead want direct delivery, request a PTR record for the WAN IP pointing at `mail.furyhawk.lol` from the ISP and publish SPF, DKIM, and DMARC.
+Also add the provider's SPF `include:` to the domain SPF TXT record and any provider DKIM/verification records to Namecheap. For Brevo, add `include:spf.brevo.com` to SPF and keep `mail.furyhawk.lol` as an A record — Brevo's brand-domain setup may create a `mail` CNAME, which breaks the MX target. Verify delivery with `docker exec <mailserver_mail_container> postqueue -p` and `docker service logs mailserver_mail`. If you instead want direct delivery, request a PTR record for the WAN IP pointing at `mail.furyhawk.lol` from the ISP and publish SPF, DKIM, and DMARC.
 
 ## 2) TLS certificates (Traefik ACME store)
 

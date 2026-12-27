@@ -218,8 +218,24 @@ setup-mailserver:
 	echo "Setting up mailserver data directories on host..." ;\
 	if [ -n "$(SWARM_HOST)" ]; then \
 		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/docker-mailserver/maildata /mnt/data/docker-mailserver/mailstate /mnt/data/docker-mailserver/config /mnt/data/docker-mailserver/maillogs' ;\
+		if [ -f ./swarm/mailserver/docker-mailserver.env ]; then \
+			echo "Syncing mailserver env to $(SWARM_HOST)..." ;\
+			ssh $(SWARM_HOST) 'cat > /mnt/data/docker-mailserver/docker-mailserver.env && chmod 600 /mnt/data/docker-mailserver/docker-mailserver.env' < ./swarm/mailserver/docker-mailserver.env ;\
+		elif ! ssh $(SWARM_HOST) 'test -f /mnt/data/docker-mailserver/docker-mailserver.env'; then \
+			echo "Missing ./swarm/mailserver/docker-mailserver.env and remote /mnt/data/docker-mailserver/docker-mailserver.env." ;\
+			echo "Copy docker-mailserver.env.example to swarm/mailserver/docker-mailserver.env and edit it." ;\
+			exit 1 ;\
+		fi ;\
 	else \
 		mkdir -p /mnt/data/docker-mailserver/maildata /mnt/data/docker-mailserver/mailstate /mnt/data/docker-mailserver/config /mnt/data/docker-mailserver/maillogs ;\
+		if [ -f ./swarm/mailserver/docker-mailserver.env ]; then \
+			echo "Syncing mailserver env..." ;\
+			cp ./swarm/mailserver/docker-mailserver.env /mnt/data/docker-mailserver/docker-mailserver.env ;\
+			chmod 600 /mnt/data/docker-mailserver/docker-mailserver.env ;\
+		elif [ ! -f /mnt/data/docker-mailserver/docker-mailserver.env ]; then \
+			echo "Missing ./swarm/mailserver/docker-mailserver.env and /mnt/data/docker-mailserver/docker-mailserver.env." ;\
+			exit 1 ;\
+		fi ;\
 	fi ;\
 	}
 

@@ -16,11 +16,6 @@ services:
     image: mailserver/docker-mailserver:18
     env_file: /mnt/data/docker-mailserver/docker-mailserver.env
     hostname: mail
-    environment:
-      # Optional outbound relay workaround for Gmail; set MAIL_RELAY_* in swarm/env/*.env
-      - DEFAULT_RELAY_HOST=${MAIL_RELAY_HOST:-}
-      - RELAY_USER=${MAIL_RELAY_USER:-}
-      - RELAY_PASSWORD=${MAIL_RELAY_PASSWORD:-}
     restart: unless-stopped
     logging:
       driver: "json-file"

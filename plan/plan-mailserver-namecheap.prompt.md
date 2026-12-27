@@ -26,7 +26,8 @@ Deploy the `docker-mailserver` stack for `furyhawk.lol` on the production Docker
 - [x] Namecheap DNS verified/updated: custom MX, explicit `mail` A, SPF (`v=spf1 mx -all`), DMARC (`p=none`), and DKIM (`mail._domainkey`) records; all 163 existing host records were backed up and preserved.
 - [x] DKIM key generated with selector `mail`; `postmaster@furyhawk.lol` mailbox created (password stored at `/root/mailserver-postmaster-password`, mode 0600).
 - [x] Verified SMTP 25/587 STARTTLS, IMAPS 993 login, local submission delivery, and Rspamd DKIM signing.
-- [ ] Relay credentials (`MAIL_RELAY_*`) remain empty; configure them if direct outbound delivery to Gmail is rejected.
+- [x] Brevo SMTP relay configured in gitignored `swarm/mailserver/docker-mailserver.env` (`DEFAULT_RELAY_HOST=[smtp-relay.brevo.com]:587`), synced to the host, and deployed; SPF updated to `v=spf1 mx include:spf.brevo.com -all`. Brevo's conflicting `mail` CNAME was replaced with the `mail` A record.
+- [x] Brevo SMTP auth verified OK; test delivery from `postmaster@furyhawk.lol` to `gfuryhawk@gmail.com` was accepted by `smtp-relay.brevo.com:587` and queued as sent.
 - [ ] Additional mailboxes, DMARC tightening, webmail, and the legacy `email.furyhawk.lol` route remain.
 
 ## Decisions
@@ -161,24 +162,24 @@ Replace obsolete settings with current DMS configuration:
   - Never use `subnet` or `network`: trusting `traefik-public` would create an open relay.
 - Set `POSTMASTER_ADDRESS=postmaster@furyhawk.lol` (not `postmaster@mail.furyhawk.lol`).
 - Set `SSL_TYPE=letsencrypt`; remove `SSL_CERT_PATH` and `SSL_KEY_PATH`.
-- Add relay configuration: `DEFAULT_RELAY_HOST=[relay-host]:587` (or 465 if provider requires), `RELAY_USER`, `RELAY_PASSWORD`, wired from `MAIL_RELAY_*` stack env variables. See the workaround section below.
+- Add relay configuration: `DEFAULT_RELAY_HOST=[relay-host]:587` (or 465 if provider requires), `RELAY_USER`, `RELAY_PASSWORD` directly in gitignored `swarm/mailserver/docker-mailserver.env` (copy from `.example`). See the workaround section below.
 - Consider `SPOOF_PROTECTION=1`, `ENABLE_QUOTAS=1`, and an explicit decision on `ENABLE_CLAMAV`, `ENABLE_SPAMASSASSIN`, `ENABLE_POSTGREY`, or `ENABLE_RSPAMD`. ClamAV is memory-heavy; consider enabling Rspamd or deferring ClamAV until the base mail flow is verified.
 
 ### 3. Outbound relay workaround when Gmail rejects direct SMTP
 
 Use an authenticated SMTP relay for all outbound mail; direct delivery can be rejected by Gmail when PTR or sender reputation is missing, and relay avoids needing ISP PTR control.
 
-- Set these in gitignored `swarm/env/prod.env` (and `dev.env` if deploying there):
+- Set these directly in gitignored `swarm/mailserver/docker-mailserver.env` (and sync to `/mnt/data/docker-mailserver/docker-mailserver.env` on the Swarm host):
 
   ```bash
-  MAIL_RELAY_HOST='[smtp.provider.com]:587'
-  MAIL_RELAY_USER='...'
-  MAIL_RELAY_PASSWORD='...'
+  DEFAULT_RELAY_HOST=[smtp-relay.brevo.com]:587
+  RELAY_USER=your-smtp-login
+  RELAY_PASSWORD=your-smtp-key
   ```
 
-- [swarm/mailserver.yml](../swarm/mailserver.yml) maps them to Docker Mailserver's `DEFAULT_RELAY_HOST`, `RELAY_USER`, and `RELAY_PASSWORD`. Keep the `[host]:port` bracket syntax so Postfix does not MX-lookup the relay.
-- With credentials set, DMS requires TLS to the relay. On port 587 this is STARTTLS. For implicit TLS on 465, set `MAIL_RELAY_HOST='[smtp.provider.com]:465'` and add `smtp/unix/smtp_tls_wrappermode=yes` to `/mnt/data/docker-mailserver/config/postfix-master.cf`.
-- Add the relay provider's SPF `include:` to the `@` TXT record and its DKIM records to Namecheap. Do not combine `DEFAULT_RELAY_HOST` with `RELAY_HOST`/`RELAY_PORT` in the env file.
+- [swarm/mailserver.yml](../swarm/mailserver.yml) loads the host `env_file`; keep the `[host]:port` bracket syntax so Postfix does not MX-lookup the relay.
+- With credentials set, DMS requires TLS to the relay. On port 587 this is STARTTLS. For implicit TLS on 465, use `[host]:465` and add `smtp/unix/smtp_tls_wrappermode=yes` to `/mnt/data/docker-mailserver/config/postfix-master.cf`.
+- Add the relay provider's SPF `include:` to the `@` TXT record and its DKIM records to Namecheap. For Brevo, use `include:spf.brevo.com` and keep `mail.furyhawk.lol` as an A record: Brevo's brand-domain setup may try to create a `mail` CNAME, which breaks the MX target. Do not combine `DEFAULT_RELAY_HOST` with `RELAY_HOST`/`RELAY_PORT` in the env file.
 - Direct-delivery alternative: have the ISP set PTR `101.100.160.113 -> mail.furyhawk.lol`, publish SPF/DKIM/DMARC, and verify Gmail acceptance. If PTR cannot be set, keep the relay.
 - Gmail-specific alternatives: Google Workspace can use `smtp-relay.gmail.com:587` (IP/credential relay); personal Gmail SMTP (`smtp.gmail.com` with an app password and verified Send-As alias) is limited and not recommended for arbitrary `@furyhawk.lol` accounts.
 - Relaying only Gmail recipients would require a custom Postfix destination transport map and is not supported by DMS relay env vars; relaying all outbound mail is simpler.
@@ -204,7 +205,7 @@ Use an authenticated SMTP relay for all outbound mail; direct delivery can be re
 
 ### Deployment order
 
-1. Update the stack, env example/values (including `MAIL_RELAY_*` if using the relay workaround), host directories, README, and scripts. Do not deploy until configuration validates.
+1. Update the stack, env example/values (including `DEFAULT_RELAY_HOST`/`RELAY_*` in the mailserver env file if using the relay workaround), host directories, README, and scripts. Do not deploy until configuration validates.
 2. Validate the rendered stack on the host:
 
    ```bash
