@@ -61,7 +61,7 @@ http:
     dev_machine:
       entryPoints:
         - https
-      rule: Host(`dev.furyhawk.lol`) || Host(`staging.furyhawk.lol`) || Host(`prod.furyhawk.lol`)
+      rule: Host(`staging.furyhawk.lol`) || Host(`prod.furyhawk.lol`)
       tls:
         certResolver: le
       service: dev_machine@file
