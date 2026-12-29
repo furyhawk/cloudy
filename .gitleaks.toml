@@ -1,0 +1,26 @@
+title = "cloudy secret scan"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented example/template values and archived history"
+paths = [
+  '''archive/''',
+  '''config/''',
+  '''swarm/nodepad/''',
+  '''swarm/grafana/dashboards/''',
+  '''.*\.example$''',
+  '''.*\.example\.ya?ml$''',
+]
+regexes = [
+  '''replace-me''',
+  '''change-me''',
+  '''you@example\.com''',
+  '''example\.lol''',
+  '''example\.com''',
+  '''12345678''',
+  '''ultrasecretkey''',
+  '''asecret''',
+  '''mysecretpassword''',
+]

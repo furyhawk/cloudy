@@ -1,0 +1,16 @@
+# Example Alertmanager configuration. Copy to /mnt/data/prometheus/alertmanager.yml
+# and add an Alertmanager service before enabling notifications.
+route:
+  receiver: default
+  group_by: [alertname, job]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: default
+    # Replace with your mail/Slack/webhook receiver. Keep credentials in
+    # swarm/env or a mounted secret, never in git.
+    webhook_configs:
+      - url: http://replace-me
+        send_resolved: true

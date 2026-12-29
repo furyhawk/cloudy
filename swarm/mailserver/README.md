@@ -146,7 +146,7 @@ locally and review the resulting bind-mount source paths. For the main Compose
 configuration, use:
 
 ```bash
-docker compose -f compose.yml config
+docker stack config --compose-file swarm/mailserver.yml
 ```
 
 ### 3) Cut over

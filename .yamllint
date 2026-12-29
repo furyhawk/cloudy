@@ -1,0 +1,31 @@
+extends: default
+
+ignore: |
+  archive/
+  config/
+  test/
+  kubernetes/
+  swarm/nodepad/
+  swarm/grafana/dashboards/
+  cluster/*/templates/
+  .github/
+
+rules:
+  line-length: disable
+  document-start: disable
+  truthy: disable
+  comments: disable
+  comments-indentation: disable
+  indentation:
+    spaces: 2
+    indent-sequences: whatever
+    check-multi-line-strings: false
+  key-duplicates: enable
+  trailing-spaces: enable
+  new-line-at-end-of-file: enable
+  empty-lines: disable
+  braces: disable
+  brackets: disable
+  colons: disable
+  commas: disable
+  hyphens: disable

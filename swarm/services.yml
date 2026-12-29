@@ -97,7 +97,7 @@ services:
   #   image: minio/minio:latest
   #   environment:
   #     MINIO_ROOT_USER: "${MINIO_ROOT_USER:-minioadmin}"
-  #     MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-minioadmin}"
+  #     MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-replace-me}"
   #     # MINIO_OPTS: "--console-address :9001"
   #     # MINIO_SERVER_URL: https://drive.${DOMAIN}
   #     DOMAIN: ${DOMAIN}
@@ -143,7 +143,6 @@ services:
     security_opt:
       - "no-new-privileges:true"
     image: rustfs/rustfs:latest
-    container_name: rustfs-server
     ulimits:
       nofile:
         soft: 65536
@@ -158,10 +157,12 @@ services:
       - RUSTFS_CONSOLE_ENABLE=true
       - RUSTFS_CORS_ALLOWED_ORIGINS=*
       - RUSTFS_CONSOLE_CORS_ALLOWED_ORIGINS=*
-      - RUSTFS_ACCESS_KEY=${POSTGRES_USER}
-      - RUSTFS_SECRET_KEY=${POSTGRES_PASSWORD}
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY is required}
+      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY is required}
       - RUSTFS_OBS_LOGGER_LEVEL=warn
       - RUSTFS_OBS_LOG_STDOUT_ENABLED=true
+      # CephFS-backed data dir requires the check bypass; revisit only after verifying
+      # RustFS supports this mount without it.
       - RUSTFS_UNSAFE_BYPASS_DISK_CHECK=${RUSTFS_UNSAFE_BYPASS_DISK_CHECK:-true}
       # Keep background maintenance light on the shared CephFS data mount
       - RUSTFS_SCANNER_SPEED=slowest
@@ -342,6 +343,7 @@ services:
         - traefik.constraint-label=traefik-public
         - traefik.http.routers.whoami-rtr.entrypoints=https
         - traefik.http.routers.whoami-rtr.rule=Host(`whoami.$DOMAIN`)
+        - traefik.http.routers.whoami-rtr.middlewares=authentik-fwd@file
         - traefik.http.routers.whoami-rtr.tls.certresolver=le
         - traefik.http.routers.whoami-rtr.service=whoami-svc
         - traefik.http.services.whoami-svc.loadbalancer.server.port=80

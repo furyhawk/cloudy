@@ -22,8 +22,8 @@ services:
   open_webui:
     image: ghcr.io/open-webui/open-webui:${WEBUI_DOCKER_TAG:-main}
     depends_on:
-        - chromadb
-        - ollama
+      - chromadb
+      - ollama
     environment:
       - CHROMA_HTTP_PORT=8000
       - CHROMA_HTTP_HOST=tasks.openwebui_chromadb
@@ -125,4 +125,3 @@ services:
   #     - hf-hub-cache:/home/ubuntu/.cache/huggingface/hub
   #   expose:
   #     - 8000
-    

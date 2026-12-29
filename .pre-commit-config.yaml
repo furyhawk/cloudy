@@ -1,0 +1,32 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+        args: ["--allow-multiple-documents"]
+        exclude: ^(archive/|config/|swarm/nodepad/|cluster/.*/templates/)
+      - id: end-of-file-fixer
+        exclude: ^(archive/|config/|swarm/nodepad/)
+      - id: trailing-whitespace
+        exclude: ^(archive/|config/|swarm/nodepad/|.*\.md$)
+      - id: check-merge-conflict
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.10.0.1
+    hooks:
+      - id: shellcheck
+        args: ["--severity=warning"]
+        files: ^(scripts/|ansible/rke2/).*\.sh$
+        exclude: ^scripts/check/
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.6
+    hooks:
+      - id: ruff
+        args: [--fix]
+        files: ^(webhook|src)/.*\.py$
+  - repo: local
+    hooks:
+      - id: cloudy-validation
+        name: cloudy repository checks
+        entry: make check
+        language: system
+        pass_filenames: false

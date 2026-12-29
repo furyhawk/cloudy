@@ -7,7 +7,6 @@ volumes:
 
 services:
   esphome:
-    container_name: esphome
     image: ghcr.io/esphome/esphome
     environment:
       - USERNAME=${DATABASE__USERNAME}

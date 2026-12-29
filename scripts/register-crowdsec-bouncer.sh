@@ -41,7 +41,7 @@ if [[ -z "$container_id" ]]; then
   exit 1
 fi
 
-if docker exec "$container_id" cscli bouncers list 2>/dev/null | grep -q "$BOUNCER_NAME"; then
+if grep -q "$BOUNCER_NAME" <<< "$(docker exec "$container_id" cscli bouncers list 2>/dev/null)"; then
   echo "Bouncer '${BOUNCER_NAME}' is already registered."
   exit 0
 fi

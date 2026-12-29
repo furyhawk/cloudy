@@ -9,16 +9,16 @@
 # it here if the deployment sees sustained real attacks.
 name: default_ip_remediation
 filters:
- - Alert.Remediation == true && Alert.GetScope() == "Ip"
+  - Alert.Remediation == true && Alert.GetScope() == "Ip"
 decisions:
- - type: ban
-   duration: 4h
+  - type: ban
+    duration: 4h
 on_success: break
 ---
 name: default_range_remediation
 filters:
- - Alert.Remediation == true && Alert.GetScope() == "Range"
+  - Alert.Remediation == true && Alert.GetScope() == "Range"
 decisions:
- - type: ban
-   duration: 4h
+  - type: ban
+    duration: 4h
 on_success: break

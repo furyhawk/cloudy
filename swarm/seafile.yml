@@ -31,7 +31,6 @@ services:
 
   mariadb:
     image: ${SEAFILE_DB_IMAGE:-mariadb:10.11}
-    container_name: seafile-mysql
     environment:
       MARIADB_USER: ${SEAFILE_MYSQL_DB_USER}
       MARIADB_PASSWORD: ${SEAFILE_MYSQL_DB_PASSWORD}
@@ -54,7 +53,6 @@ services:
 
   memcached:
     image: ${SEAFILE_MEMCACHED_IMAGE:-memcached:1.6.29}
-    container_name: seafile-memcached
     entrypoint: memcached -m 256
     expose:
       - 11211
@@ -63,7 +61,6 @@ services:
 
   seafile:
     image: ${SEAFILE_IMAGE:-seafileltd/seafile-mc:12.0-latest}
-    container_name: seafile
     expose:
       - 8000
     volumes:
@@ -79,7 +76,7 @@ services:
       - SEAFILE_MYSQL_DB_SEAHUB_DB_NAME=${SEAFILE_MYSQL_DB_SEAHUB_DB_NAME:-seahub_db}
       - TIME_ZONE=${TIME_ZONE:-Etc/UTC}
       - INIT_SEAFILE_ADMIN_EMAIL=${INIT_SEAFILE_ADMIN_EMAIL:-me@example.com}
-      - INIT_SEAFILE_ADMIN_PASSWORD=${INIT_SEAFILE_ADMIN_PASSWORD:-asecret}
+      - INIT_SEAFILE_ADMIN_PASSWORD=${INIT_SEAFILE_ADMIN_PASSWORD:?INIT_SEAFILE_ADMIN_PASSWORD is required}
       - SEAFILE_SERVER_HOSTNAME=${SEAFILE_SERVER_HOSTNAME:?Variable is not set or empty}
       - SEAFILE_SERVER_PROTOCOL=${SEAFILE_SERVER_PROTOCOL:-http}
       - SITE_ROOT=${SITE_ROOT:-/}

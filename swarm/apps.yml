@@ -12,7 +12,7 @@ x-swarm-update: &swarm-update
     order: stop-first
 
 x-environment: &app-environment
-  DOMAIN: "${DOMAIN:-furyhawk.lol}"
+  DOMAIN: "${DOMAIN:?DOMAIN is required}"
   STREAMLIT_FIN_SERVER_PORT: 8501
   BAI_LOCATION: ""
   STREAMLIT_BAI_SERVER_PORT: 8502
@@ -52,6 +52,7 @@ services:
         - traefik.constraint-label=traefik-public
         - traefik.http.routers.adminer.entrypoints=https
         - traefik.http.routers.adminer.rule=Host(`adminer.${DOMAIN}`) || Host(`dbadmin.${DOMAIN}`)
+        - traefik.http.routers.adminer.middlewares=authentik-fwd@file
         - traefik.http.routers.adminer.tls.certresolver=le
         - traefik.http.routers.adminer.service=adminer_app
         - traefik.http.services.adminer_app.loadbalancer.server.port=8080

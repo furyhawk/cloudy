@@ -338,7 +338,7 @@ create_node() {
       warn "${name}: could not set tag '${K8S_TAG}' (ignored)"
   fi
 
-  if ! qm status "$vmid" | grep -q running; then
+  if [ "$(qm status "$vmid" 2>/dev/null)" != "status: running" ]; then
     qm start "$vmid" >/dev/null
   fi
 }

@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Purpose
-- This repository is primarily infrastructure-as-code for Docker Compose, Docker Swarm, Kubernetes, Helm, and Ansible.
+- This repository is primarily infrastructure-as-code for Docker Swarm on Proxmox LXCs, with Ansible provisioning and historical Kubernetes/Helm material.
 - There is also a small Python Flask service in `webhook/` and a Streamlit app in `src/`.
 - Prefer narrow, low-risk edits. Many files are deployment manifests where a small typo can break production behavior.
 
@@ -10,7 +10,7 @@
 - Favor minimal diffs over broad refactors.
 - Do not rotate secrets, change domains, or alter deployment targets unless the task explicitly requires it.
 - Treat `archive/` as historical unless the task explicitly mentions it.
-- When changing runtime configuration, update only the active path (`compose/`, `swarm/`, `cluster/`, `ansible/`, `webhook/`, `src/`) relevant to the request.
+- When changing runtime configuration, update only the active path (`swarm/`, `ansible/`, `cluster/`, `webhook/`, `src/`) relevant to the request. Retired files live under `archive/`.
 
 ## Rule Files
 - No `.cursor/rules/` directory was found.
@@ -19,22 +19,20 @@
 - This file therefore acts as the main agent guidance for the repository.
 
 ## Repository Areas
-- `makefile`: top-level operator commands for Compose and Swarm deploys.
-- `compose.yml` + `compose/`: Docker Compose configuration assembled via `include:`.
-- `swarm/`: Docker Swarm stacks, environment-driven labels, and Traefik config.
+- `makefile`: top-level operator commands for Swarm deploy, config sync and validation.
+- `swarm/`: active Docker Swarm stacks, environment-driven labels, and Traefik config (standalone Grafana/Prometheus, Swarmpit, Swarmprom and registry stacks are archived).
 - `swarm/env/`: per-environment env examples (`common`, `dev`, `prod`); real `.env` files are gitignored.
-- `cluster/`: Kubernetes manifests and Helm charts.
+- `cluster/`: Kubernetes manifests and the canonical `coder-chart`; historical cluster artifacts are archived.
 - `ansible/`: playbooks and RKE2 automation; `ansible/Playbooks/` holds the Proxmox LXC bootstrap/Pi-hole playbooks and `ansible/inventory/` the dev/prod inventories.
-- `webhook/`: Poetry-managed Flask app.
+- `webhook/`: Poetry-managed Flask app with pytest tests.
 - `src/`: Streamlit app and Python requirements.
-- `scripts/`: setup, build, and smoke-test scripts; `create-lxc-proxmox.sh` provisions the migration LXCs.
+- `scripts/`: provisioning/config-sync scripts (`create-lxc-proxmox.sh`, `create-k8s-proxmox.sh`, `sync-config.sh`, `backup.sh`, `restore.sh`) and `scripts/check/` validation scripts.
+- `archive/`: historical Compose, Swarm, Ansible and cluster material; see `archive/README.md`.
 
 ## Build Commands
-- Full local compose stack: `make serve`
-- Stop local compose stack: `make down`
-- Validate merged compose config: `docker compose -f compose.yml config`
-- Bring local compose stack up manually: `docker compose -f compose.yml up -d --build --pull always`
-- Legacy CI-style compose build path: `./scripts/build.sh`
+- Repository checks (no Docker/SSH): `make check` (runs `make lint` + `make validate` + secret scan)
+- Fast focused checks: `python3 scripts/check/validate-traefik-config.py`, `python3 scripts/check/check-env-contract.py`, `python3 scripts/check/check-swarm-conventions.py`
+- Preflight audit: `make preflight`
 - Local Streamlit app only: `streamlit run src/app.py`
 - Local webhook app only: `cd webhook && poetry run python http_server.py`
 - Swarm core deploy: `make deploy-core`
@@ -45,6 +43,8 @@
 - Proxmox Pi-hole DNS config: `make pihole ENV=dev`
 - Proxmox stack deploy: `make deploy-stack ENV=dev STACK=<stack> SWARM_HOST=root@192.168.50.241` (or `DOCKER_CONTEXT=cloudy-dev` when a local Docker CLI is available)
 - Swarm stack update/maintenance: `make update-stack`, `make validate-stack`, `make status`, `make logs`, `make update-service`, `make rollback-service`, `make scale-service`, `make remove-stack`, `make deploy-all` (all honor `SWARM_HOST` and `ENV`)
+- Config sync helper: `SWARM_HOST=root@<manager> ./scripts/sync-config.sh traefik|crowdsec|grafana|prometheus|homeassistant|mailserver|glance|forgejo`
+- Backup/restore: `./scripts/backup.sh --dry-run` and `./scripts/restore.sh <archive> --verify`
 - Ansible RKE2 cluster bootstrap: `cd ansible/rke2 && ansible-playbook site.yaml -i inventory/hosts.ini --key-file ~/.ssh/id_rsa -K`
 
 ## Fast Debug Workflow
@@ -55,45 +55,37 @@
 - Follow logs live during a rollout: `docker service logs -f <service>`
 - Restart only one service after config changes: `docker service update --force <service>`
 - Confirm service converged after update: `docker service ps <service>`
-- Validate compose syntax and env interpolation before deploy: `docker compose -f compose.yml config`
+- Validate stack syntax and env interpolation before deploy: `make validate-stack STACK=<stack> ENV=<env>` (or `docker compose -f swarm/<stack>.yml config` with the env loaded)
 - Render a Swarm stack file locally for sanity checks: `docker compose -f swarm/<stack>.yml config`
 - For SearXNG specifically, runtime config is host-mounted at `/mnt/data/config/searxng`; repo edits in `swarm/searxng/` require syncing to host path before restart.
 - For Traefik/router issues, verify labels and entrypoints first, then check `traefik` service logs before changing domains or ports.
 - Prefer `--since 5m` or `--since 10m` during incident response to avoid scanning stale logs.
 
 ## Lint And Validation Commands
-- There is no repo-wide lint target or CI workflow checked into the repository.
-- There are no configured `ruff`, `black`, `flake8`, `mypy`, `yamllint`, `ansible-lint`, or `pytest` configs in the root.
-- Use syntax and render validation that matches the area you changed.
-- Compose validation: `docker compose -f compose.yml config`
-- Swarm file validation: `docker stack deploy --compose-file ./swarm/<stack>.yml <stack> --dry-run` is not available in Docker Swarm, so use `docker compose config` patterns where possible and review label/env interpolation carefully.
-- Helm chart render check: `helm template test-release cluster/coder-chart`
-- Helm chart lint check: `helm lint cluster/coder-chart`
-- Helm dependency check for `cluster/code-server`: `helm dependency update cluster/code-server`
-- Kubernetes manifest spot check: `kubectl apply --dry-run=client -f <file>`
-- Ansible syntax check: `ansible-playbook --syntax-check <playbook> -i <inventory>`
-- Python webhook dependency install: `cd webhook && poetry install`
-- Python webhook quick import/run check: `cd webhook && poetry run python http_server.py`
+- Primary repo gate: `make check` (also runs in `.github/workflows/ci.yml`).
+- `yamllint .` (config `.yamllint`); `ruff check webhook src`; `shellcheck -x` on `scripts/` and kept Ansible helper scripts.
+- Traefik file-provider validation: `python3 scripts/check/validate-traefik-config.py` (entrypoints/resolvers/middleware references, dev config guard).
+- Env contract: `python3 scripts/check/check-env-contract.py` (required vars must be documented in `swarm/env/*.example`; secret fallbacks fail).
+- Swarm stack conventions: `python3 scripts/check/check-swarm-conventions.py` (update policy, no `container_name`, label typos, image tags).
+- Stack render/or parse: `bash scripts/check/validate-all-stacks.sh` (uses `docker compose config` when available, otherwise YAML parse).
+- Secret scan: `bash scripts/check/check-secrets.sh` (CI also runs gitleaks).
+- Helm chart render/lint: `helm template test-release cluster/coder-chart` and `helm lint cluster/coder-chart`.
+- Ansible syntax check: `ansible-playbook --syntax-check <playbook> -i <inventory>`; `ansible.cfg` lives under `ansible/` and `ansible/rke2/`.
+- Python webhook tests: `pytest -q webhook/tests`; `ruff check webhook src`.
 
 ## Test Commands
-- Main end-to-end smoke test script: `./scripts/test.sh`
-- Legacy CI path: `./scripts/travis.sh`
-- The smoke test expects a populated `.env`, reachable hosts, and a running local Traefik/Compose environment.
-- It verifies redirects and dashboard auth using values from `.env`.
-- Helm chart test hook exists for `cluster/coder-chart`; after install, run: `helm test <release-name>`
-- There are example/test deployment files under `test/`, but no unified automated test runner is wired to them.
-- There are currently no checked-in Python unit tests for `webhook/` or `src/`.
+- Main automated checks: `make check` (also run by GitHub Actions).
+- Python tests: `pytest -q webhook/tests` (covers the webhook health endpoint and POST handler).
+- Helm chart test hook exists for `cluster/coder-chart`; after install, run: `helm test <release-name>`.
+- Live smoke checks remain operational commands documented in `.github/skills/cloudy-swarm/SKILL.md`; legacy smoke scripts are archived.
 
 ## Running A Single Test
-- There is no first-class single-test command for the main smoke suite in `./scripts/test.sh`; it is a single shell script.
-- To run one smoke assertion, copy the relevant `curl` command from `./scripts/test.sh` and execute it directly.
-- For Helm, the narrowest useful check is a single chart render/lint:
-- `helm lint cluster/coder-chart`
-- `helm template test-release cluster/coder-chart`
-- For a single Kubernetes manifest, use: `kubectl apply --dry-run=client -f path/to/file.yaml`
-- For a single Ansible playbook, use: `ansible-playbook --syntax-check path/to/playbook.yml -i inventory`
-- If Python tests are added later, the expected targeted form would be: `cd webhook && poetry run pytest path/to/test_file.py::test_name`
-- Do not claim pytest support exists today unless you also add the test dependency and test files.
+- Python: `pytest -q webhook/tests/test_http_server.py::test_healthz`.
+- Traefik config: `python3 scripts/check/validate-traefik-config.py swarm/traefik/services.yml`.
+- Env contract: `python3 scripts/check/check-env-contract.py`.
+- Stack conventions: `python3 scripts/check/check-swarm-conventions.py swarm/apps.yml`.
+- Helm: `helm lint cluster/coder-chart` or `helm template test-release cluster/coder-chart`.
+- Ansible: `ansible-playbook --syntax-check ansible/Playbooks/proxmox-lxc.yml -i ansible/inventory/dev.yml`.
 
 ## Working Safely With Config
 - Many YAML files interpolate env vars like `${DOMAINNAME}`, `${POSTGRES_PASSWORD}`, or `${VAR?Variable not set}`.
@@ -102,6 +94,14 @@
 - Preserve quoting style when editing Traefik labels or shell-sensitive strings.
 - Be careful with `$` escaping inside labels and regex replacements.
 - Avoid changing published ports, hostnames, or Traefik router rules unless explicitly requested.
+
+## Swarm Stack Conventions
+- Active stacks must include `x-swarm-update`/`deploy.update_config` and rollback policy.
+- Do not use `container_name` in Swarm services.
+- Exposed services need `traefik.enable=true` and `traefik.constraint-label=traefik-public`; keep router labels in the established order.
+- Pin image tags/digests where practical; the convention checker warns about intentional floating tags.
+- Use required env interpolation (`${VAR:?message}`) for secrets; never use secret fallbacks or put secrets in stack files.
+- Use `tasks.<service>` DNS names for cross-service hosts (Swarm VIP/IPVS is broken in unprivileged LXCs).
 
 ## Code Style: General
 - Match the local style of the file you touch rather than imposing a new formatter.
@@ -134,7 +134,7 @@
 - In Helm values and templates, preserve the expected shape of objects and lists; changing key structure is usually a breaking change.
 
 ## Naming Conventions
-- Docker Compose services commonly use snake_case or hyphenated names already established in the file; follow the surrounding pattern.
+- Swarm service names commonly use snake_case or hyphenated names already established in the file; follow the surrounding pattern.
 - Ansible task names should be descriptive imperative phrases.
 - Kubernetes resource names should stay lowercase and DNS-safe.
 - Python function names should be `snake_case`.
@@ -150,8 +150,8 @@
 - In deployment config, prefer explicit required vars like `${VAR?Variable not set}` for critical settings.
 
 ## Python-Specific Notes
-- `webhook/http_server.py` currently uses minimal Flask code and would benefit from improved formatting and more explicit error handling when modified.
-- `src/app.py` contains Streamlit logic with some inconsistent spacing and a bare `except:`; fix such issues only when your change touches that area.
+- `webhook/http_server.py` exposes an app factory (`create_app`), `/healthz`, JSON responses and tests in `webhook/tests/`.
+- `src/app.py` handles data-fetch failures without an undefined dataframe; preserve the Streamlit entrypoint.
 - Preserve current runtime entrypoints unless the task explicitly changes startup behavior.
 
 ## Ansible-Specific Notes
@@ -176,7 +176,8 @@
 - Keep router, middleware, and service label names consistent across related files.
 - Prefer extending shared env blocks and shared network definitions over one-off duplication.
 - Be careful with `host-gateway`, mounted Docker sockets, and certificate storage paths.
-- Do not commit real secrets into compose, swarm, or manifest files.
+- Do not commit real secrets into swarm, cluster, Ansible or manifest files; examples must use `replace-me`/`change-me` placeholders only.
+- `swarm/traefik/services.yml` is only for LAN hosts outside Swarm; Swarm-hosted routes belong in stack labels.
 
 ## When Unsure
 - Validate the smallest affected surface first.

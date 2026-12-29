@@ -13,7 +13,7 @@ search:
     - json
 
 server:
-  # base_url is defined in the SEARXNG_BASE_URL environment variable, see .env and docker-compose.yml
+  # base_url is defined in the SEARXNG_BASE_URL environment variable, see swarm/env/*.example and swarm/searxng.yml
   secret_key: "ultrasecretkey"  # change this!
   limiter: true  # can be disabled for a private instance
   image_proxy: true

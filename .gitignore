@@ -190,3 +190,17 @@ swarm/seafile/seafile-mysql/db/
 
 # Mailserver runtime config (copy from swarm/mailserver/docker-mailserver.env.example)
 swarm/mailserver/docker-mailserver.env
+
+# Secrets, certificates and runtime artifacts
+*.env
+acme.json
+*.pem
+*.key
+*.crt
+secrets/
+*.keyring
+*credentials*
+*.bak
+.env_encoded
+swarm/nextcloud/db.env
+swarm/seafile/.env

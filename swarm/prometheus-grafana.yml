@@ -57,7 +57,7 @@ services:
       - '--web.console.libraries=/etc/prometheus/console_libraries'
       - '--web.console.templates=/etc/prometheus/consoles'
       - '--web.enable-lifecycle'
-      - '--log.level=${PROMETHEUS_LOG_LEVEL:-debug}'
+      - '--log.level=${PROMETHEUS_LOG_LEVEL:-info}'
       - '--log.format=logfmt'
     logging:
       driver: "json-file"
@@ -67,6 +67,7 @@ services:
     volumes:
       - /mnt/data/monitoring_prometheus_data:/prometheus
       - /mnt/data/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - /mnt/data/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
     networks:
       - traefik-public
       - monitoring-internal
@@ -95,7 +96,7 @@ services:
     image: grafana/grafana:latest
     environment:
       - GF_SECURITY_ADMIN_USER=${ADMIN_USER:-admin}
-      - GF_SECURITY_ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${ADMIN_PASSWORD:?ADMIN_PASSWORD is required}
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_INSTALL_PLUGINS=${GRAFANA_PLUGINS:-}
       - GF_SERVER_ROOT_URL=https://grafana.${DOMAIN}
@@ -126,6 +127,7 @@ services:
         - traefik.http.routers.grafana-https.entrypoints=https
         - traefik.http.routers.grafana-https.tls=true
         - traefik.http.routers.grafana-https.tls.certresolver=le
+        - traefik.http.routers.grafana-https.middlewares=admin-auth@swarm
         - traefik.http.services.grafana.loadbalancer.server.port=3000
 
   node-exporter:

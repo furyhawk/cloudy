@@ -82,3 +82,7 @@ WARNING: There are "resources" sections in the chart not set. Using "resourcesPr
 +info https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
 
 ```
+
+## Secrets
+
+Use `pg-secret.example.yaml` as a template and create the real `pg-secret` Secret with a generated password; never commit it.

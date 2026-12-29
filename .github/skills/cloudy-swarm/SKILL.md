@@ -192,3 +192,11 @@ ssh root@192.168.50.250 'cd /root/cloudy && set -a && . swarm/env/common.env && 
 ```
 
 A fresh database creates all account indexes with the correct `sparse` flags, so the legacy index migration workaround is not needed for it.
+
+## Repository checks and routing boundaries
+
+- Before deploying stack/Traefik edits, run `make check` locally (or the focused `scripts/check/*` commands). `make preflight` checks for legacy IPs and env-file permissions.
+- `swarm/traefik/services.yml` is the file-provider config for LAN hosts outside Swarm only; Swarm-hosted routes belong in stack labels. `swarm/traefik/dev_services.yml` must stay empty of `certResolver: le` routes.
+- Traefik uses only the Docker Swarm provider (with the `traefik.constraint-label=traefik-public` constraint); services without that label are not exposed.
+- `scripts/backup.sh` backs up config/acme/env paths with checksums and `scripts/restore.sh <archive> --verify` verifies into a temp directory. Use CephFS snapshots/explicit `--path` for the large `/mnt/data` trees and take logical DB dumps.
+- Standalone `grafana`/`prometheus`, `swarmpit`, `swarmprom`, `registry` and old Compose/Ansible/cluster files are in `archive/`; do not deploy them.

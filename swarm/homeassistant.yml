@@ -11,9 +11,6 @@ x-swarm-update: &swarm-update
     delay: 5s
     order: stop-first
 
-x-environment: &app-environment
-  DOMAIN: "${DOMAIN:-furyhawk.lol}"
-
 networks:
   traefik-public:
     external: true
@@ -21,7 +18,6 @@ networks:
 services:
 
   homeassistant:
-    container_name: homeassistant
     image: "ghcr.io/home-assistant/home-assistant:stable"
     volumes:
       - /mnt/data/config/homeassistant:/config

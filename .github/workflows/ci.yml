@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repo-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install check dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyyaml ruff pytest flask
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          python -m pip install yamllint
+      - name: YAML lint
+        run: yamllint .
+      - name: Traefik dynamic config
+        run: python scripts/check/validate-traefik-config.py
+      - name: Environment contract
+        run: python scripts/check/check-env-contract.py
+      - name: Swarm stack conventions
+        run: python scripts/check/check-swarm-conventions.py
+      - name: Secret path and pattern scan
+        run: bash scripts/check/check-secrets.sh
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Gitleaks
+        run: |
+          go install github.com/gitleaks/gitleaks/v8@latest
+          "$(go env GOPATH)/bin/gitleaks" detect --no-git --source . --config .gitleaks.toml --redact --verbose
+      - name: Stack render checks
+        run: bash scripts/check/validate-all-stacks.sh
+      - name: Shellcheck
+        run: |
+          mapfile -t files < <(find scripts ansible/rke2 -type f -name '*.sh' -not -path 'scripts/check/*' | sort)
+          shellcheck -S warning -x "${files[@]}"
+      - name: Python lint and tests
+        run: |
+          ruff check webhook src
+          pytest -q webhook/tests
+
+  ansible:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Ansible
+        run: python -m pip install ansible-core ansible-lint
+      - name: Syntax check active playbooks
+        run: |
+          ansible-playbook --syntax-check -i ansible/inventory/dev.yml ansible/Playbooks/proxmox-lxc.yml
+          ansible-playbook --syntax-check -i ansible/inventory/dev.yml ansible/Playbooks/pihole.yml
+          ansible-playbook --syntax-check -i ansible/rke2/inventory/hosts.ini ansible/rke2/site.yaml
+
+  charts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - name: Lint and render charts
+        run: |
+          helm lint cluster/coder-chart
+          helm template test-release cluster/coder-chart >/dev/null

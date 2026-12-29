@@ -260,7 +260,7 @@ is_cephfs_path() {
   while [[ ! -e "$path" ]]; do
     path="$(dirname -- "$path")"
   done
-  findmnt -n -o FSTYPE -T "$path" 2>/dev/null | grep -Eq '^ceph(fs)?$'
+  grep -Eq '^ceph(fs)?$' <<< "$(findmnt -n -o FSTYPE -T "$path" 2>/dev/null)"
 }
 
 prepare_data_path() {
@@ -320,12 +320,12 @@ ct_exists() {
 }
 
 start_ct() {
-  if ! pct status "$VMID" | grep -q running; then
+  if [ "$(pct status "$VMID" 2>/dev/null)" != "status: running" ]; then
     log "${LXC_NAME}: starting CT ${VMID}"
     pct start "$VMID" >/dev/null
     local i
     for ((i = 0; i < 30; i++)); do
-      pct status "$VMID" | grep -q running && return 0
+      [ "$(pct status "$VMID" 2>/dev/null)" = "status: running" ] && return 0
       sleep 1
     done
     die "${LXC_NAME}: CT ${VMID} did not start"
@@ -392,11 +392,11 @@ create_ct() {
   fi
   local mp_index=0
   if [[ -n "$DATA_PATH" ]]; then
-    args+=(--mp${mp_index} "${DATA_PATH},mp=/mnt/data,backup=0")
+    args+=("--mp${mp_index}" "${DATA_PATH},mp=/mnt/data,backup=0")
     mp_index=$((mp_index + 1))
   fi
   if [[ -n "$MEDIA_PATH" ]]; then
-    args+=(--mp${mp_index} "${MEDIA_PATH},mp=/var/media,shared=1")
+    args+=("--mp${mp_index}" "${MEDIA_PATH},mp=/var/media,shared=1")
   fi
 
   pct create "$VMID" "$TEMPLATE" "${args[@]}" >/dev/null
@@ -418,7 +418,7 @@ destroy_ct() {
     read -r -p "Destroy CT ${VMID} (${LXC_NAME})? This deletes its rootfs but not ${DATA_PATH:-/mnt/data}. [y/N] " answer
     [[ "${answer,,}" =~ ^y(es)?$ ]] || die "aborted"
   fi
-  if pct status "$VMID" | grep -q running; then
+  if [ "$(pct status "$VMID" 2>/dev/null)" = "status: running" ]; then
     pct stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
   fi
   pct destroy "$VMID" --purge >/dev/null

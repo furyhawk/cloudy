@@ -17,9 +17,6 @@ services:
     # Pin Traefik; override TRAEFIK_VERSION in the env file for upgrades
     image: traefik:${TRAEFIK_VERSION:-v3.8.3}
     ports:
-      # - target: 53
-      #   published: 53
-      #   mode: host
       - target: 80
         published: 80
         mode: host
@@ -41,26 +38,14 @@ services:
       - target: 1883
         published: 1883
         mode: host
-      # - target: 5432
-      #   published: 5432
-        # mode: host
       - target: 8083
         published: 8083
         mode: host
       - target: 8084
         published: 8084
         mode: host
-      # - target: 8883
-      #   published: 8883
-      #   mode: host
-      # - "8083:8083"
-      # - "8084:8084"
-      # - "7687:7687"
       - target: 8033
         published: 8033
-        mode: host
-      - target: 8082
-        published: 8082
         mode: host
     deploy:
       <<: *swarm-update
@@ -69,13 +54,6 @@ services:
         delay: 5s
         max_attempts: 3
         window: 120s
-      update_config:
-        parallelism: 1
-        delay: 10s
-        order: stop-first
-        failure_action: rollback
-        monitor: 30s
-        max_failure_ratio: 0
       resources:
         limits:
           cpus: "2.0"
@@ -126,7 +104,6 @@ services:
         - traefik.http.middlewares.crowdsec-bouncer.forwardauth.address=http://tasks.crowdsec_traefik-bouncer:8080/api/v1/forwardAuth
         - traefik.http.middlewares.crowdsec-bouncer.forwardauth.trustForwardHeader=true
         - traefik.http.middlewares.crowdsec-bouncer.forwardauth.maxResponseBodySize=1048576
-        - treafik.http.middlewares.neo4j_strip.stripprefix.prefixes=/neo4j
         # traefik-https the actual router using HTTPS
         - traefik.http.routers.traefik-public-https.rule=Host(`dashboard.${DOMAIN?Variable not set}`)
         - traefik.http.routers.traefik-public-https.entrypoints=https
@@ -168,17 +145,12 @@ services:
         max-size: "10m"
         max-file: "3"
     command:
-      # Enable Docker in Traefik, so that it reads labels from Docker services
-      - --providers.docker
-      # Add a constraint to only use services with the label "traefik.constraint-label=traefik-public"
-      - --providers.docker.constraints=Label(`traefik.constraint-label`, `traefik-public`)
-      # Do not expose all Docker services, only the ones explicitly exposed
-      - --providers.docker.exposedbydefault=false
-      - --providers.docker.endpoint=unix:///var/run/docker.sock
-      # Enable Docker Swarm mode
+      # Enable Docker Swarm mode; only services with traefik.enable=true and
+      # traefik.constraint-label=traefik-public are exposed.
       - --providers.swarm.exposedbydefault=false
       - --providers.swarm.endpoint=unix:///var/run/docker.sock
       - --providers.swarm.network=traefik-public
+      - --providers.swarm.constraints=Label(`traefik.constraint-label`, `traefik-public`)
       - --providers.file.filename=/etc/traefik/services.yml
       # Create an entrypoint "http" listening on port 80
       - --entrypoints.http.address=:80
@@ -191,11 +163,7 @@ services:
       - --entrypoints.http.http.redirections.entrypoint.to=https
       - --entrypoints.http.http.redirections.entrypoint.scheme=https
       - --entrypoints.http.http.redirections.entrypoint.permanent=true
-      # Create an entrypoint "dns" listening on port 53
-      # - --entrypoints.dns.address=:53
-      # Create an entrypoint "postgres-socket" listening on port 5432
-      # - --entrypoints.postgres-socket.address=:5432
-      # Others entrypoints can be created, like a TCP entrypoint
+      # TCP entrypoints used by stack routers (ports published above)
       - --entrypoints.smtp.address=:25
       - --entrypoints.submission.address=:587
       - --entrypoints.imaps.address=:993
@@ -203,7 +171,6 @@ services:
       - --entrypoints.mqtt.address=:1883
       - --entrypoints.web-socket.address=:8083
       - --entrypoints.web-socket-secure.address=:8084
-      - --entrypoints.bolt-socket.address=:7687
       - --entrypoints.xiaozhi-ws.address=:8033
       # Create an entrypoint "metrics" for Prometheus scraping (port 8082)
       - --entrypoints.metrics.address=:8082
@@ -220,6 +187,9 @@ services:
       - --accesslog=true
       # Buffer access log writes off the request path; CrowdSec still receives logs promptly
       - --accesslog.bufferingSize=100
+      # Do not persist credentials from proxy headers in access logs
+      - --accesslog.fields.headers.names.Authorization=drop
+      - --accesslog.fields.headers.names.Cookie=drop
       # Enable the Traefik log, for configurations and errors
       - --log=true
       - --log.level=INFO
@@ -285,4 +255,3 @@ networks:
     attachable: true
     name: traefik-public
     # external: true
-

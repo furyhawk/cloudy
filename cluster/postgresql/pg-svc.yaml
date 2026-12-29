@@ -22,7 +22,10 @@ spec:
         - containerPort: 5432
         env:
         - name: POSTGRES_PASSWORD
-          value: "mysecretpassword"
+          valueFrom:
+            secretKeyRef:
+              name: pg-secret
+              key: password
         - name: POSTGRES_USER
           value: "myuser"
         - name: POSTGRES_DB
@@ -90,7 +93,7 @@ spec:
   entryPoints:
     - postgres
   routes:
-   -  match: HostSNI(`*`)
+    - match: HostSNI(`*`)
       services:
         - name: postgresql-hl
           port: 5432

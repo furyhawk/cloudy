@@ -24,6 +24,8 @@ LXC_PROFILE ?= dev
 STACK ?= core
 STACK_FILE ?= $(if $(filter monitoring,$(STACK)),./swarm/prometheus-grafana.yml,./swarm/$(STACK).yml)
 STACK_FILE_NAME = $(notdir $(STACK_FILE))
+# Traefik file-provider config synced by setup-traefik (override for dev edge)
+TRAEFIK_DYNAMIC_CONFIG ?= ./swarm/traefik/services.yml
 SERVICE ?=
 REPLICAS ?= 1
 IMAGE ?=
@@ -52,43 +54,24 @@ REMOTE_ENV = set -a; if [ -f swarm/env/$(COMMON_ENV_NAME) ]; then . swarm/env/$(
 # Usage: $(call docker_run,service logs --since 10m core_traefik)
 docker_run = $(if $(SWARM_HOST),ssh $(SWARM_HOST) 'docker $(1)',docker $(DOCKER_CTX) $(1))
 
-.PHONY: serve down pull deploy-local-core deploy-core remove-core \
+.PHONY: pull deploy-core remove-core \
 	logs-traefik logs-traefik-follow setup-traefik setup-crowdsec \
 	deploy-crowdsec register-crowdsec-bouncer enroll-crowdsec deploy-crowdsec-all remove-crowdsec \
-	deploy-portainer deploy-swarmpit deploy-services deploy-authentik remove-authentik \
-	deploy-apps setup-secondary deploy-secondary deploy-adguardhome deploy-emqx deploy-ghost \
-	deploy-librechat deploy-mailserver deploy-openwebui deploy-thelounge deploy-searxng \
-	setup-mailserver \
-	deploy-docmost deploy-outline deploy-wekan deploy-semaphore deploy-seafile deploy-nextcloud \
-	deploy-jellyfin deploy-esphome setup-homeassistant deploy-homeassistant deploy-gitea \
-	setup-grafana deploy-grafana setup-prometheus deploy-prometheus deploy-monitoring \
-	build-nodepad deploy-nodepad deploy-cinder setup-forgejo deploy-forgejo \
-	k8s-provision k8s-setup k8s-up provision-lxc bootstrap pihole \
+	remove-authentik setup-secondary deploy-secondary setup-mailserver deploy-mailserver \
+	setup-homeassistant deploy-homeassistant setup-grafana setup-prometheus deploy-monitoring \
+	build-nodepad deploy-nodepad setup-forgejo deploy-forgejo \
+	k8s-provision provision-lxc bootstrap pihole \
 	sync-stack sync-env deploy-stack update-stack deploy-all remove-stack \
 	stack-ls stack-services stack-ps service-ps status logs logs-follow \
 	update-service restart-service rollback-service scale-service \
-	stack-config validate-stack disk-usage prune-images backup-volume backup-path
+	stack-config validate-stack disk-usage prune-images backup-volume backup-path \
+	lint validate check preflight
 
 # Commands
-serve: pull
-	@echo "Serving the project..."
-	docker compose -f compose.yml up -d --build --pull always
-down: pull
-	@echo "Stopping the project..."
-	docker compose -f compose.yml down --remove-orphans
-
 pull:
 	@echo "Pulling the project..."
 	git pull
 
-deploy-local-core: pull
-	{ \
-	echo "Deploying the core stack..." ;\
-	set -a ;\
-	. ./swarm/.env ;\
-	set +a ;\
-	docker stack deploy --compose-file ./swarm/local_core.yml core ;\
-	}
 CORE_SETUP := $(if $(or $(SWARM_HOST),$(DOCKER_CONTEXT)),,setup-traefik)
 deploy-core: STACK := core
 deploy-core: $(CORE_SETUP) deploy-stack
@@ -105,34 +88,7 @@ logs-traefik-follow:
 	@$(call docker_run,service logs -f --since $(SINCE) core_traefik)
 
 setup-traefik:
-	{ \
-	echo "Setting up traefik dynamic config on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/config/traefik /mnt/data/traefik && touch /mnt/data/traefik/acme.json && chmod 600 /mnt/data/traefik/acme.json' ;\
-		scp ./swarm/traefik/services.yml $(SWARM_HOST):/mnt/data/config/traefik/services.yml ;\
-	else \
-		mkdir -p /mnt/data/config/traefik /mnt/data/traefik ;\
-		[ -f /mnt/data/traefik/acme.json ] || { touch /mnt/data/traefik/acme.json && chmod 600 /mnt/data/traefik/acme.json ; } ;\
-		cmp -s ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml 2>/dev/null || cp ./swarm/traefik/services.yml /mnt/data/config/traefik/services.yml ;\
-	fi ;\
-	}
-
-setup-crowdsec:
-	{ \
-	echo "Setting up crowdsec config on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/crowdsec /mnt/data/crowdsec/scenarios' ;\
-		scp ./swarm/crowdsec/acquis.yaml ./swarm/crowdsec/whitelists.yaml ./swarm/crowdsec/profiles.yaml $(SWARM_HOST):/mnt/data/crowdsec/ ;\
-		scp ./swarm/crowdsec/scenarios/http-ai-crawler.yaml ./swarm/crowdsec/scenarios/http-404-persistent.yaml $(SWARM_HOST):/mnt/data/crowdsec/scenarios/ ;\
-	else \
-		mkdir -p /mnt/data/crowdsec /mnt/data/crowdsec/scenarios ;\
-		cmp -s ./swarm/crowdsec/acquis.yaml /mnt/data/crowdsec/acquis.yaml 2>/dev/null || cp ./swarm/crowdsec/acquis.yaml /mnt/data/crowdsec/acquis.yaml ;\
-		cmp -s ./swarm/crowdsec/whitelists.yaml /mnt/data/crowdsec/whitelists.yaml 2>/dev/null || cp ./swarm/crowdsec/whitelists.yaml /mnt/data/crowdsec/whitelists.yaml ;\
-		cmp -s ./swarm/crowdsec/profiles.yaml /mnt/data/crowdsec/profiles.yaml 2>/dev/null || cp ./swarm/crowdsec/profiles.yaml /mnt/data/crowdsec/profiles.yaml ;\
-		cmp -s ./swarm/crowdsec/scenarios/http-ai-crawler.yaml /mnt/data/crowdsec/scenarios/http-ai-crawler.yaml 2>/dev/null || cp ./swarm/crowdsec/scenarios/http-ai-crawler.yaml /mnt/data/crowdsec/scenarios/http-ai-crawler.yaml ;\
-		cmp -s ./swarm/crowdsec/scenarios/http-404-persistent.yaml /mnt/data/crowdsec/scenarios/http-404-persistent.yaml 2>/dev/null || cp ./swarm/crowdsec/scenarios/http-404-persistent.yaml /mnt/data/crowdsec/scenarios/http-404-persistent.yaml ;\
-	fi ;\
-	}
+	@SWARM_HOST="$(SWARM_HOST)" TRAEFIK_DYNAMIC_CONFIG="$(TRAEFIK_DYNAMIC_CONFIG)" ./scripts/sync-config.sh traefik
 
 deploy-crowdsec: STACK := crowdsec
 deploy-crowdsec: setup-crowdsec deploy-stack
@@ -171,165 +127,43 @@ deploy-crowdsec-all: deploy-crowdsec register-crowdsec-bouncer deploy-core
 remove-crowdsec: STACK := crowdsec
 remove-crowdsec: remove-stack
 
-# Per-stack deploy targets (all delegate to deploy-stack)
-deploy-portainer: STACK := portainer
-deploy-portainer: deploy-stack
+# Per-stack deploy targets (all delegate to deploy-stack).
+# Simple stacks are generated explicitly so `make deploy-<stack>` retains its
+# STACK variable; special cases below add config/build prerequisites. Deploy
+# order matters: core creates traefik-public before consuming stacks.
+SIMPLE_DEPLOY_STACKS := adguardhome apps authentik cinder docmost emqx esphome \
+	gitea ghost librechat nextcloud openwebui outline portainer seafile \
+	searxng semaphore services thelounge wekan
 
-deploy-swarmpit: STACK := swarmpit
-deploy-swarmpit: deploy-stack
+define DEPLOY_STACK_TARGET
+deploy-$(1): STACK := $(1)
+deploy-$(1): deploy-stack
+endef
+$(foreach stack,$(SIMPLE_DEPLOY_STACKS),$(eval $(call DEPLOY_STACK_TARGET,$(stack))))
 
-deploy-services: STACK := services
-deploy-services: deploy-stack
-
-deploy-authentik: STACK := authentik
-deploy-authentik: deploy-stack
+.PHONY: $(SIMPLE_DEPLOY_STACKS:%=deploy-%)
 remove-authentik: STACK := authentik
 remove-authentik: remove-stack
 
-deploy-apps: STACK := apps
-deploy-apps: deploy-stack
-
-setup-secondary:
-	{ \
-	echo "Setting up glance config on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		scp ./swarm/glance/glance.yml $(SWARM_HOST):/mnt/data/glance.yml ;\
-	else \
-		cp ./swarm/glance/glance.yml /mnt/data/glance.yml ;\
-	fi ;\
-	}
-deploy-secondary: STACK := secondary
 deploy-secondary: setup-secondary deploy-stack
+setup-secondary:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh glance
 
-deploy-adguardhome: STACK := adguardhome
-deploy-adguardhome: deploy-stack
-
-deploy-emqx: STACK := emqx
-deploy-emqx: deploy-stack
-
-deploy-ghost: STACK := ghost
-deploy-ghost: deploy-stack
-
-deploy-librechat: STACK := librechat
-deploy-librechat: deploy-stack
-
-setup-mailserver:
-	{ \
-	echo "Setting up mailserver data directories on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/docker-mailserver/maildata /mnt/data/docker-mailserver/mailstate /mnt/data/docker-mailserver/config /mnt/data/docker-mailserver/maillogs' ;\
-		if [ -f ./swarm/mailserver/docker-mailserver.env ]; then \
-			echo "Syncing mailserver env to $(SWARM_HOST)..." ;\
-			ssh $(SWARM_HOST) 'cat > /mnt/data/docker-mailserver/docker-mailserver.env && chmod 600 /mnt/data/docker-mailserver/docker-mailserver.env' < ./swarm/mailserver/docker-mailserver.env ;\
-		elif ! ssh $(SWARM_HOST) 'test -f /mnt/data/docker-mailserver/docker-mailserver.env'; then \
-			echo "Missing ./swarm/mailserver/docker-mailserver.env and remote /mnt/data/docker-mailserver/docker-mailserver.env." ;\
-			echo "Copy docker-mailserver.env.example to swarm/mailserver/docker-mailserver.env and edit it." ;\
-			exit 1 ;\
-		fi ;\
-	else \
-		mkdir -p /mnt/data/docker-mailserver/maildata /mnt/data/docker-mailserver/mailstate /mnt/data/docker-mailserver/config /mnt/data/docker-mailserver/maillogs ;\
-		if [ -f ./swarm/mailserver/docker-mailserver.env ]; then \
-			echo "Syncing mailserver env..." ;\
-			cp ./swarm/mailserver/docker-mailserver.env /mnt/data/docker-mailserver/docker-mailserver.env ;\
-			chmod 600 /mnt/data/docker-mailserver/docker-mailserver.env ;\
-		elif [ ! -f /mnt/data/docker-mailserver/docker-mailserver.env ]; then \
-			echo "Missing ./swarm/mailserver/docker-mailserver.env and /mnt/data/docker-mailserver/docker-mailserver.env." ;\
-			exit 1 ;\
-		fi ;\
-	fi ;\
-	}
-
-deploy-mailserver: STACK := mailserver
 deploy-mailserver: setup-mailserver deploy-stack
+setup-mailserver:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh mailserver
 
-deploy-openwebui: STACK := openwebui
-deploy-openwebui: deploy-stack
-
-deploy-thelounge: STACK := thelounge
-deploy-thelounge: deploy-stack
-
-deploy-searxng: STACK := searxng
-deploy-searxng: deploy-stack
-
-deploy-docmost: STACK := docmost
-deploy-docmost: deploy-stack
-
-deploy-outline: STACK := outline
-deploy-outline: deploy-stack
-
-deploy-wekan: STACK := wekan
-deploy-wekan: deploy-stack
-
-deploy-semaphore: STACK := semaphore
-deploy-semaphore: deploy-stack
-
-deploy-seafile: STACK := seafile
-deploy-seafile: deploy-stack
-
-deploy-nextcloud: STACK := nextcloud
-deploy-nextcloud: deploy-stack
-
-deploy-jellyfin: STACK := jellyfin
-deploy-jellyfin: deploy-stack
-
-deploy-esphome: STACK := esphome
-deploy-esphome: deploy-stack
-
-setup-homeassistant:
-	{ \
-	echo "Setting up homeassistant config on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/config/homeassistant' ;\
-		scp ./swarm/homeassistant/configuration.yaml $(SWARM_HOST):/mnt/data/config/homeassistant/configuration.yaml ;\
-	else \
-		mkdir -p /mnt/data/config/homeassistant ;\
-		cmp -s ./swarm/homeassistant/configuration.yaml /mnt/data/config/homeassistant/configuration.yaml 2>/dev/null || cp ./swarm/homeassistant/configuration.yaml /mnt/data/config/homeassistant/configuration.yaml ;\
-	fi ;\
-	}
-deploy-homeassistant: STACK := homeassistant
 deploy-homeassistant: setup-homeassistant deploy-stack
-
-deploy-gitea: STACK := gitea
-deploy-gitea: deploy-stack
-
-setup-grafana:
-	{ \
-	echo "Setting up grafana config on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/grafana/provisioning/datasources /mnt/data/grafana/provisioning/dashboards /mnt/data/grafana/dashboards' ;\
-		scp ./swarm/grafana/grafana.ini $(SWARM_HOST):/mnt/data/grafana/grafana.ini ;\
-		scp ./swarm/grafana/provisioning/datasources/prometheus.yml $(SWARM_HOST):/mnt/data/grafana/provisioning/datasources/prometheus.yml ;\
-		scp ./swarm/grafana/provisioning/dashboards/default.yml $(SWARM_HOST):/mnt/data/grafana/provisioning/dashboards/default.yml ;\
-		scp ./swarm/grafana/dashboards/*.json $(SWARM_HOST):/mnt/data/grafana/dashboards/ ;\
-	else \
-		mkdir -p /mnt/data/grafana/provisioning/datasources /mnt/data/grafana/provisioning/dashboards /mnt/data/grafana/dashboards ;\
-		cmp -s ./swarm/grafana/grafana.ini /mnt/data/grafana/grafana.ini 2>/dev/null || cp ./swarm/grafana/grafana.ini /mnt/data/grafana/grafana.ini ;\
-		cmp -s ./swarm/grafana/provisioning/datasources/prometheus.yml /mnt/data/grafana/provisioning/datasources/prometheus.yml 2>/dev/null || cp ./swarm/grafana/provisioning/datasources/prometheus.yml /mnt/data/grafana/provisioning/datasources/prometheus.yml ;\
-		cmp -s ./swarm/grafana/provisioning/dashboards/default.yml /mnt/data/grafana/provisioning/dashboards/default.yml 2>/dev/null || cp ./swarm/grafana/provisioning/dashboards/default.yml /mnt/data/grafana/provisioning/dashboards/default.yml ;\
-		for f in ./swarm/grafana/dashboards/*.json; do b="$$(basename "$$f")"; cmp -s "$$f" "/mnt/data/grafana/dashboards/$$b" 2>/dev/null || cp "$$f" "/mnt/data/grafana/dashboards/$$b"; done ;\
-	fi ;\
-	}
-deploy-grafana: STACK := grafana
-deploy-grafana: setup-grafana deploy-stack
-
-setup-prometheus:
-	{ \
-	echo "Setting up prometheus config on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/prometheus' ;\
-		scp ./swarm/prometheus/prometheus.yml $(SWARM_HOST):/mnt/data/prometheus/prometheus.yml ;\
-		scp ./swarm/prometheus/blackbox.yml $(SWARM_HOST):/mnt/data/prometheus/blackbox.yml ;\
-	else \
-		mkdir -p /mnt/data/prometheus ;\
-		cmp -s ./swarm/prometheus/prometheus.yml /mnt/data/prometheus/prometheus.yml 2>/dev/null || cp ./swarm/prometheus/prometheus.yml /mnt/data/prometheus/prometheus.yml ;\
-		cmp -s ./swarm/prometheus/blackbox.yml /mnt/data/prometheus/blackbox.yml 2>/dev/null || cp ./swarm/prometheus/blackbox.yml /mnt/data/prometheus/blackbox.yml ;\
-	fi ;\
-	}
-deploy-prometheus: STACK := prometheus
-deploy-prometheus: setup-prometheus deploy-stack
+setup-homeassistant:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh homeassistant
 
 deploy-monitoring: STACK := monitoring
 deploy-monitoring: setup-grafana setup-prometheus deploy-stack
+setup-grafana:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh grafana
+
+setup-prometheus:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh prometheus
 
 build-nodepad:
 	{ \
@@ -342,35 +176,15 @@ build-nodepad:
 		docker $(DOCKER_CTX) build -t nodepad:latest -f ./swarm/inline.Dockerfile ./swarm ;\
 	fi ;\
 	}
-deploy-nodepad: STACK := nodepad
 deploy-nodepad: build-nodepad deploy-stack
 
-deploy-cinder: STACK := cinder
-deploy-cinder: deploy-stack
-
-setup-forgejo:
-	{ \
-	echo "Setting up forgejo data volume on host..." ;\
-	if [ -n "$(SWARM_HOST)" ]; then \
-		ssh $(SWARM_HOST) 'mkdir -p /mnt/data/forgejo/data' ;\
-	else \
-		mkdir -p /mnt/data/forgejo/data ;\
-	fi ;\
-	}
-deploy-forgejo: STACK := forgejo
 deploy-forgejo: setup-forgejo deploy-stack
+setup-forgejo:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh forgejo
 
 k8s-provision:
 	@echo "Provisioning Kubernetes VMs on Proxmox..."
 	bash ./scripts/create-k8s-proxmox.sh
-
-k8s-setup:
-	@echo "Applying Kubernetes setup phase..."
-	kubectl apply -k ./kubernetes/swarm-converted/phases/setup
-
-k8s-up:
-	@echo "Applying Kubernetes up phase..."
-	kubectl apply -k ./kubernetes/swarm-converted/phases/up
 
 # --- Proxmox LXC migration ---
 provision-lxc:
@@ -529,5 +343,22 @@ backup-path:
 		mkdir -p $(BACKUP_DIR) && tar czf "$(BACKUP_DIR)/$$file" -C "$$parent" "$$name" ;\
 	fi; \
 	echo "Backed up $(BACKUP_PATH) to $(BACKUP_DIR)/$$file"
+
+# --- Repository validation (no Docker/SSH required) ---
+
+lint:
+	@bash ./scripts/check/lint.sh
+
+validate:
+	@python3 ./scripts/check/validate-traefik-config.py
+	@python3 ./scripts/check/check-env-contract.py
+	@python3 ./scripts/check/check-swarm-conventions.py
+	@bash ./scripts/check/validate-all-stacks.sh
+
+check: lint validate
+	@bash ./scripts/check/check-secrets.sh
+
+preflight:
+	@bash ./scripts/check/preflight-config.sh
 
 # git submodule update --init --recursive
