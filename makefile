@@ -30,6 +30,7 @@ SERVICE ?=
 REPLICAS ?= 1
 IMAGE ?=
 UPDATE_FLAGS ?=
+DRY_RUN ?= 0
 # Opt-in git pull before stack deploys (off by default so local edits deploy as-is)
 PULL ?= 0
 PULL_DEP := $(if $(filter 1,$(PULL)),pull,)
@@ -65,7 +66,7 @@ docker_run = $(if $(SWARM_HOST),ssh $(SWARM_HOST) 'docker $(1)',docker $(DOCKER_
 	stack-ls stack-services stack-ps service-ps status logs logs-follow \
 	update-service restart-service rollback-service scale-service \
 	stack-config validate-stack disk-usage prune-images backup-volume backup-path \
-	lint validate check preflight
+	repair-swarm-dns lint validate check preflight
 
 # Commands
 pull:
@@ -343,6 +344,16 @@ backup-path:
 		mkdir -p $(BACKUP_DIR) && tar czf "$(BACKUP_DIR)/$$file" -C "$$parent" "$$name" ;\
 	fi; \
 	echo "Backed up $(BACKUP_PATH) to $(BACKUP_DIR)/$$file"
+
+# Detect missing Swarm service DNS records (e.g. after a node rejoin) and
+# force-update the affected services to republish their endpoints.
+repair-swarm-dns:
+	@if [ -n "$(SWARM_HOST)" ]; then \
+	scp -q scripts/repair-swarm-dns.sh $(SWARM_HOST):/usr/local/sbin/repair-swarm-dns.sh && \
+	ssh $(SWARM_HOST) "chmod 0755 /usr/local/sbin/repair-swarm-dns.sh && DRY_RUN=$(DRY_RUN) /usr/local/sbin/repair-swarm-dns.sh" ;\
+	else \
+	DRY_RUN=$(DRY_RUN) ./scripts/repair-swarm-dns.sh ;\
+	fi
 
 # --- Repository validation (no Docker/SSH required) ---
 

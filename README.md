@@ -114,6 +114,7 @@ make remove-stack STACK=<stack> SWARM_HOST=root@192.168.50.250
 make prune-images SWARM_HOST=root@192.168.50.250
 make backup-volume VOLUME=<volume> SWARM_HOST=root@192.168.50.250
 make backup-path BACKUP_PATH=/mnt/data/<dir> SWARM_HOST=root@192.168.50.250
+make repair-swarm-dns SWARM_HOST=root@192.168.50.250
 ```
 Deploy targets deploy the current working tree and validate `docker stack config` first; set `PULL=1` to run `git pull` before deploying and `PRUNE=1` to pass `--prune`. Remote deploys copy the stack file to `REMOTE_DIR` (`/root/cloudy` by default) and expect the stack env there (`make sync-env ENV=prod SWARM_HOST=root@192.168.50.250` copies it with `0600`).
 

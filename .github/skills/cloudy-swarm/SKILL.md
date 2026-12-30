@@ -23,6 +23,7 @@ This Mac has no Docker CLI. The live production Docker Swarm runs on `cloudy-pro
 - Storages (`pvesm status`): `ceph_pool` (RBD, content `images,rootdir` — the default rootfs storage), `cephfs` (CephFS, mounted at `/mnt/pve/cephfs`, content `backup,iso,vztmpl,snippets`), `local` (dir: templates/ISO/backup), `local-lvm` (lvmthin on `dc00` and `dc10` only).
 - Ceph: 3 MONs (`dc00`, `dc09`, `dc10`), active MGR and MDS on `dc10`, 5 OSDs (3 on `dc10`, 1 on `dc00`, 1 on `dc09`). `ceph -s` currently reports `HEALTH_WARN` (insecure key types, older daemons). CRUSH rule `replicated_rule` chooses by host; `ceph_pool` is size 2 / min_size 2.
 - CephFS storage `cephfs` is registered cluster-wide (`pvesm add cephfs cephfs --content backup,snippets,vztmpl,iso --fs-name cephfs`) and active on `dc10`; `/mnt/pve/cephfs/cloudy-dev` exists, owned `100000:100000` for the unprivileged LXC idmap.
+- `dc00` boot ordering: `/etc/systemd/system/pve-guests.service.d/wait-mounts.conf` sets `RequiresMountsFor=/mnt/pve/cephfs /mnt/media` so onboot LXCs 250/251 start after shared storage is mounted; `vmbr3` is `auto` in `/etc/network/interfaces` for VMs 101/302.
 - LXC `250` (`cloudy-prod-01`, running on `dc00`, `192.168.50.250` + alias `192.168.50.220` on `net1`/`eth1`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 8 GiB, rootfs `ceph_pool:vm-250-disk-0` (256G), `mp0: /mnt/pve/cephfs/cloudy-prod` → `/mnt/data` (CephFS), `mp1: /mnt/media` → `/var/media` (shared CIFS media), Swarm manager/leader, labels `data=true`, `traefik-public.traefik-public-certificates=true` (worker has no custom labels). All 18 prod stacks are deployed (monitoring stack file is `swarm/prometheus-grafana.yml`, stack name `monitoring`; `nodepad:latest` is loaded from the local build).
 - LXC `251` (`cloudy-prod-02`, running on `dc00`, `192.168.50.251`): Debian 12, unprivileged, `nesting=1,keyctl=1`, 4 cores / 8 GiB, rootfs `ceph_pool:vm-251-disk-0` (80G), same `mp0`/`mp1`, Swarm worker.
 - LXC `906` (`swarm`, old prod, `dc10`, `192.168.50.220`): Alpine, unprivileged, 6 cores / 23 GiB RAM, rootfs `ceph_pool:vm-906-disk-0` (258G), `mp1: /mnt/media` (CIFS share at `/var/media`). **Stopped with `onboot=0` after cutover**; keep it untouched for rollback. Never start it while CT 250 owns `192.168.50.220`.
@@ -98,9 +99,12 @@ make update-service STACK=<stack> SERVICE=<service> SWARM_HOST=root@192.168.50.2
 make rollback-service STACK=<stack> SERVICE=<service> SWARM_HOST=root@192.168.50.250
 make scale-service STACK=<stack> SERVICE=<service> REPLICAS=0 SWARM_HOST=root@192.168.50.250
 make backup-path BACKUP_PATH=/mnt/data/<dir> SWARM_HOST=root@192.168.50.250
+make repair-swarm-dns SWARM_HOST=root@192.168.50.250
 ```
 
 Deploy/update targets deploy the current working tree and validate `docker stack config` first; `PULL=1` opts into `git pull`, `PRUNE=1` adds `--prune`. Copy env files with `make sync-env ENV=prod SWARM_HOST=root@192.168.50.250` if the host checkout does not have them yet.
+
+`make repair-swarm-dns` (add `DRY_RUN=1` to report only) detects services whose `tasks.<service>` DNS records are missing from overlay networks and force-updates them to republish endpoints (workaround for `moby/moby#53141`). It is installed on `cloudy-prod-01` as `/usr/local/sbin/repair-swarm-dns.sh` and run by `repair-swarm-dns.timer` 2 minutes after boot and every 10 minutes. Docker config changes in `ansible/Playbooks/proxmox-lxc.yml` restart nodes serially (workers first) and wait for node Ready plus full service convergence before moving on.
 
 ## Production migration notes (completed)
 

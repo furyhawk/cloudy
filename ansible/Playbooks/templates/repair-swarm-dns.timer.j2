@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically repair missing Docker Swarm service DNS records
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+AccuracySec=30s
+Unit=repair-swarm-dns.service
+
+[Install]
+WantedBy=timers.target

@@ -12,8 +12,11 @@
         || (apt-get update && apt-get install -y python3 python3-apt)
       changed_when: false
 
+# Restart Docker one node at a time (workers first) so the restarted node is
+# Ready and Swarm services have converged before the next daemon restarts.
 - name: Install Docker and prepare the data layout
-  hosts: swarm_managers:swarm_workers
+  hosts: swarm_workers:swarm_managers
+  serial: 1
   become: true
   vars:
     docker_apt_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(ansible_architecture, 'amd64') }}"
@@ -27,6 +30,7 @@
         name:
           - ca-certificates
           - curl
+          - dnsutils
           - gnupg
           - jq
           - rsync
@@ -87,7 +91,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart docker
+      notify: restart docker
 
     - name: Create Docker systemd drop-in directory
       ansible.builtin.file:
@@ -104,7 +108,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart docker
+      notify: restart docker
 
     - name: Ensure Docker is enabled and running
       ansible.builtin.systemd:
@@ -182,11 +186,91 @@
         - edge | default(false)
         - traefik_dynamic_config | default(true)
 
+    # NetworkDB can drop a node's service-discovery entries after a Swarm
+    # leave/rejoin; the timer republishes missing DNS records on the manager.
+    - name: Install Swarm DNS repair script on the first manager
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../scripts/repair-swarm-dns.sh"
+        dest: /usr/local/sbin/repair-swarm-dns.sh
+        owner: root
+        group: root
+        mode: "0755"
+      when: inventory_hostname == groups['swarm_managers'][0]
+
+    - name: Install Swarm DNS repair systemd service
+      ansible.builtin.template:
+        src: templates/repair-swarm-dns.service.j2
+        dest: /etc/systemd/system/repair-swarm-dns.service
+        owner: root
+        group: root
+        mode: "0644"
+      when: inventory_hostname == groups['swarm_managers'][0]
+
+    - name: Install Swarm DNS repair systemd timer
+      ansible.builtin.template:
+        src: templates/repair-swarm-dns.timer.j2
+        dest: /etc/systemd/system/repair-swarm-dns.timer
+        owner: root
+        group: root
+        mode: "0644"
+      when: inventory_hostname == groups['swarm_managers'][0]
+
+    - name: Enable Swarm DNS repair timer
+      ansible.builtin.systemd:
+        name: repair-swarm-dns.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: inventory_hostname == groups['swarm_managers'][0]
+
   handlers:
     - name: Restart docker
       ansible.builtin.systemd:
         name: docker.service
         state: restarted
+      listen: restart docker
+
+    - name: Check Swarm state after Docker restart
+      ansible.builtin.command: "docker info --format '{% raw %}{{ .Swarm.LocalNodeState }}{% endraw %}'"
+      register: docker_swarm_state_after_restart
+      changed_when: false
+      failed_when: false
+      listen: restart docker
+
+    - name: Read local Swarm node ID
+      ansible.builtin.command: "docker info --format '{% raw %}{{ .Swarm.NodeID }}{% endraw %}'"
+      register: docker_swarm_node_id
+      changed_when: false
+      when: docker_swarm_state_after_restart.stdout | trim == 'active'
+      listen: restart docker
+
+    - name: Wait for Swarm node to report Ready
+      ansible.builtin.command: >-
+        docker node inspect {{ docker_swarm_node_id.stdout | trim }}
+        --format '{% raw %}{{ .Status.State }}{% endraw %}'
+      delegate_to: "{{ groups['swarm_managers'][0] }}"
+      register: docker_swarm_node_ready
+      until: docker_swarm_node_ready.stdout | trim == 'ready'
+      retries: 36
+      delay: 5
+      changed_when: false
+      when: docker_swarm_state_after_restart.stdout | trim == 'active'
+      listen: restart docker
+
+    - name: Wait for Swarm services to converge
+      ansible.builtin.shell: >-
+        docker service ls --format '{% raw %}{{.Replicas}}{% endraw %}'
+        | awk -F/ '$1 != $2 { missing = 1 } END { exit missing }'
+      args:
+        executable: /bin/bash
+      delegate_to: "{{ groups['swarm_managers'][0] }}"
+      register: docker_swarm_services_converged
+      until: docker_swarm_services_converged.rc == 0
+      retries: 60
+      delay: 5
+      changed_when: false
+      when: docker_swarm_state_after_restart.stdout | trim == 'active'
+      listen: restart docker
 
 - name: Initialise Swarm on the first manager
   hosts: "{{ groups['swarm_managers'][0] }}"

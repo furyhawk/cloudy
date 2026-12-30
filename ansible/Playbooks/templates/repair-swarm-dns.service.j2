@@ -1,0 +1,10 @@
+[Unit]
+Description=Repair missing Docker Swarm service DNS records
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/repair-swarm-dns.sh
+TimeoutStartSec=15min
+Nice=10
