@@ -89,6 +89,23 @@
         mode: "0644"
       notify: Restart docker
 
+    - name: Create Docker systemd drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/docker.service.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Allow docker_gwbridge without bridge netfilter sysctls
+      ansible.builtin.template:
+        src: templates/docker-br-netfilter.conf.j2
+        dest: /etc/systemd/system/docker.service.d/br-netfilter.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart docker
+
     - name: Ensure Docker is enabled and running
       ansible.builtin.systemd:
         name: docker.service

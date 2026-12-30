@@ -1,0 +1,4 @@
+# Unprivileged LXCs do not expose /proc/sys/net/bridge, so dockerd cannot
+# recreate docker_gwbridge from persistent state after a reboot.
+[Service]
+Environment=DOCKER_IGNORE_BR_NETFILTER_ERROR=1
