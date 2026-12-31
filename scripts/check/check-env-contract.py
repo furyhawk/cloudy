@@ -33,6 +33,7 @@ ACTIVE_STACK_FILES = [
     "swarm/secondary.yml",
     "swarm/wekan.yml",
     "swarm/cinder.yml",
+    "swarm/weknora.yml",
     "swarm/prometheus-grafana.yml",
 ]
 

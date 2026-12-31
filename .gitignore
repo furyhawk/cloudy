@@ -132,6 +132,7 @@ venv.bak/
 !swarm/env/
 swarm/env/*
 !swarm/env/*.example
+!swarm/weknora/.env.example
 
 # Spyder project settings
 .spyderproject

@@ -1,0 +1,197 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
+networks:
+  net:
+    driver: overlay
+    attachable: true
+  traefik-public:
+    external: true
+
+services:
+  postgres:
+    image: paradedb/paradedb:v0.26.1-pg17
+    hostname: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${WEKNORA_DB_USER:-weknora}"
+      POSTGRES_PASSWORD: "${WEKNORA_DB_PASSWORD:?WEKNORA_DB_PASSWORD is required}"
+      POSTGRES_DB: "${WEKNORA_DB_NAME:-weknora}"
+    volumes:
+      - /mnt/data/weknora_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${WEKNORA_DB_USER:-weknora} -d ${WEKNORA_DB_NAME:-weknora}"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  redis:
+    image: redis:7.0-alpine
+    hostname: redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - "${WEKNORA_REDIS_PASSWORD:?WEKNORA_REDIS_PASSWORD is required}"
+    environment:
+      REDIS_PASSWORD: "${WEKNORA_REDIS_PASSWORD:?WEKNORA_REDIS_PASSWORD is required}"
+    volumes:
+      - /mnt/data/weknora_redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  docreader:
+    image: wechatopenai/weknora-docreader:${WEKNORA_VERSION:?WEKNORA_VERSION is required}
+    hostname: docreader
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+    expose:
+      - "50051"
+    environment:
+      TZ: "${TZ:-Asia/Singapore}"
+      LOG_LEVEL: "${WEKNORA_LOG_LEVEL:-info}"
+      DOCREADER_IMAGE_OUTPUT_DIR: /tmp/docreader
+      MAX_FILE_SIZE_MB: "${WEKNORA_MAX_FILE_SIZE_MB:-50}"
+      GRPC_AUTH_TOKEN: "${WEKNORA_GRPC_AUTH_TOKEN:?WEKNORA_GRPC_AUTH_TOKEN is required}"
+      DOCREADER_GRPC_MAX_WORKERS: "${WEKNORA_DOCREADER_GRPC_MAX_WORKERS:-4}"
+      DOCREADER_GRPC_MAX_FILE_SIZE_MB: "${WEKNORA_MAX_FILE_SIZE_MB:-50}"
+      DOCREADER_GRPC_PORT: "50051"
+    healthcheck:
+      test: ["CMD", "grpc_health_probe", "-addr=localhost:50051"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  app:
+    image: wechatopenai/weknora-app:${WEKNORA_VERSION:?WEKNORA_VERSION is required}
+    hostname: app
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "8080"
+    volumes:
+      - /mnt/data/weknora_files:/data/files
+    environment:
+      TZ: "${TZ:-Asia/Singapore}"
+      LOG_LEVEL: "${WEKNORA_LOG_LEVEL:-info}"
+      GIN_MODE: release
+      AUTO_MIGRATE: "true"
+      AUTO_RECOVER_DIRTY: "true"
+      WEKNORA_SANDBOX_DOCKER_ENABLED: "false"
+      WEKNORA_SANDBOX_ALLOW_PRIVATE_ENDPOINTS: "false"
+      APP_EXTERNAL_URL: "https://weknora.${DOMAIN}"
+      FRONTEND_BASE_URL: "https://weknora.${DOMAIN}"
+      DISABLE_REGISTRATION: "${WEKNORA_DISABLE_REGISTRATION:-true}"
+      WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED: "${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}"
+      WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL: "${WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL:-}"
+      DB_DRIVER: postgres
+      DB_HOST: tasks.weknora_postgres
+      DB_PORT: "5432"
+      DB_USER: "${WEKNORA_DB_USER:-weknora}"
+      DB_PASSWORD: "${WEKNORA_DB_PASSWORD:?WEKNORA_DB_PASSWORD is required}"
+      DB_NAME: "${WEKNORA_DB_NAME:-weknora}"
+      DB_SSLMODE: disable
+      REDIS_ADDR: tasks.weknora_redis:6379
+      REDIS_PASSWORD: "${WEKNORA_REDIS_PASSWORD:?WEKNORA_REDIS_PASSWORD is required}"
+      REDIS_DB: "0"
+      REDIS_PREFIX: "stream:"
+      STREAM_MANAGER_TYPE: redis
+      RETRIEVE_DRIVER: postgres
+      DOCREADER_ADDR: tasks.weknora_docreader:50051
+      DOCREADER_TRANSPORT: grpc
+      GRPC_AUTH_TOKEN: "${WEKNORA_GRPC_AUTH_TOKEN:?WEKNORA_GRPC_AUTH_TOKEN is required}"
+      STORAGE_TYPE: local
+      LOCAL_STORAGE_BASE_DIR: /data/files
+      MAX_FILE_SIZE_MB: "${WEKNORA_MAX_FILE_SIZE_MB:-50}"
+      MAX_SKILL_BUNDLE_SIZE_MB: "${WEKNORA_MAX_SKILL_BUNDLE_SIZE_MB:-256}"
+      JWT_SECRET: "${WEKNORA_JWT_SECRET:?WEKNORA_JWT_SECRET is required}"
+      SYSTEM_AES_KEY: "${WEKNORA_SYSTEM_AES_KEY:?WEKNORA_SYSTEM_AES_KEY is required}"
+      SYSTEM_SIGNING_KEY: "${WEKNORA_SYSTEM_SIGNING_KEY:-}"
+      OLLAMA_BASE_URL: "${WEKNORA_OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+      OLLAMA_OPTIONAL: "true"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  frontend:
+    image: wechatopenai/weknora-ui:${WEKNORA_VERSION:?WEKNORA_VERSION is required}
+    hostname: frontend
+    restart: unless-stopped
+    expose:
+      - "80"
+    environment:
+      MAX_FILE_SIZE_MB: "${WEKNORA_MAX_FILE_SIZE_MB:-50}"
+      MAX_SKILL_BUNDLE_SIZE_MB: "${WEKNORA_MAX_SKILL_BUNDLE_SIZE_MB:-256}"
+      APP_HOST: tasks.weknora_app
+      APP_PORT: "8080"
+      APP_SCHEME: http
+    networks:
+      - net
+      - traefik-public
+    deploy:
+      <<: *swarm-update
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.constraint-label=traefik-public
+        - traefik.http.routers.weknora.entrypoints=https
+        - traefik.http.routers.weknora.rule=Host(`weknora.${DOMAIN}`)
+        - traefik.http.routers.weknora.tls.certresolver=le
+        - traefik.http.routers.weknora.service=weknora_ui
+        - traefik.http.services.weknora_ui.loadbalancer.server.port=80

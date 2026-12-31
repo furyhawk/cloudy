@@ -42,7 +42,7 @@ VOLUME ?=
 BACKUP_PATH ?=
 BACKUP_DIR ?= /root/backups
 PRUNE_ALL ?= 0
-ALL_STACKS ?= core crowdsec services authentik apps nextcloud docmost emqx forgejo homeassistant monitoring nodepad openwebui portainer searxng secondary wekan cinder
+ALL_STACKS ?= core crowdsec services authentik apps nextcloud docmost emqx forgejo homeassistant monitoring nodepad openwebui portainer searxng secondary wekan cinder weknora
 
 # Log window for `logs` / `logs-traefik`, override with `make logs SINCE=30m`
 SINCE ?= 10m
@@ -134,7 +134,7 @@ remove-crowdsec: remove-stack
 # order matters: core creates traefik-public before consuming stacks.
 SIMPLE_DEPLOY_STACKS := adguardhome apps authentik cinder docmost emqx esphome \
 	gitea ghost librechat nextcloud openwebui outline portainer seafile \
-	searxng semaphore services thelounge wekan
+	searxng semaphore services thelounge wekan weknora
 
 define DEPLOY_STACK_TARGET
 deploy-$(1): STACK := $(1)

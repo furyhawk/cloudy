@@ -17,8 +17,8 @@ active = [
     'swarm/docmost.yml', 'swarm/emqx.yml', 'swarm/forgejo.yml',
     'swarm/homeassistant.yml', 'swarm/nodepad.yml', 'swarm/openwebui.yml',
     'swarm/portainer.yml', 'swarm/searxng.yml', 'swarm/secondary.yml',
-    'swarm/wekan.yml', 'swarm/cinder.yml', 'swarm/prometheus-grafana.yml',
-    'swarm/traefik/services.yml',
+    'swarm/wekan.yml', 'swarm/cinder.yml', 'swarm/weknora.yml',
+    'swarm/prometheus-grafana.yml', 'swarm/traefik/services.yml',
 ]
 errors: list[str] = []
 warnings: list[str] = []

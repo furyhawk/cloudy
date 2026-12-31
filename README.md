@@ -96,6 +96,7 @@ Active production stacks (`make deploy-all ENV=prod SWARM_HOST=root@192.168.50.2
 | `secondary` | `swarm/secondary.yml` | Glance (`home`), CyberChef (`cook`), LibreSpeed (`speed`), Linx (`linx`), Wetty (`terminal`), Whisper (`whisper`) |
 | `wekan` | `swarm/wekan.yml` | WeKan + FerretDB (`board.<domain>`) |
 | `cinder` | `swarm/cinder.yml` | Cinder app (`cinder.<domain>`) |
+| `weknora` | `swarm/weknora.yml` | WeKnora knowledge base + Docreader + Postgres/ParadeDB + Redis (`weknora.<domain>`) |
 
 Additional optional stack files live in `swarm/` (for example `adguardhome`, `esphome`, `ghost`, `gitea`, `librechat`, `mailserver`, `outline`, `seafile`, `semaphore`, `thelounge`). Deploy any of them with `make deploy-<stack> ENV=<env> SWARM_HOST=root@<manager>` or `make deploy-stack STACK=<stack>`. Retired stacks (standalone `grafana`/`prometheus`, `swarmpit`, `swarmprom`, `registry`), the old local-Compose path and migration artifacts are indexed in [`archive/README.md`](archive/README.md).
 
@@ -179,7 +180,7 @@ Full design: [plan/plan-proxmox-lxc.prompt.md](plan/plan-proxmox-lxc.prompt.md).
 
 - Production Swarm now runs on `cloudy-prod-01` (LXC 250, `192.168.50.250`, manager/data) and `cloudy-prod-02` (LXC 251, `192.168.50.251`, worker) on `dc00`, with `/mnt/data` on CephFS (`/mnt/pve/cephfs/cloudy-prod`) and `/var/media` from the shared CIFS media mount.
 - The old host `cloudy.local` (LXC 906, `dc10`) is stopped with `onboot=0` and kept for rollback. `192.168.50.220` was added as `net1`/`eth1` on CT 250 so the existing OPNsense DNAT rules continue to reach the new edge without any router changes; public DNS still points at the same WAN IP.
-- All 18 production stacks are deployed. `monitoring` is deployed from `swarm/prometheus-grafana.yml`; `nodepad:latest` is loaded from the locally built image.
+- All 18 existing production stacks are deployed; `weknora` is prepared for deployment. `monitoring` is deployed from `swarm/prometheus-grafana.yml`; `nodepad:latest` is loaded from the locally built image.
 - **Swarm VIP/IPVS is not available inside unprivileged Proxmox LXCs** (`operation not permitted` when Docker creates IPVS services). Use `tasks.<service>` DNS names for container-to-container connections instead of single-label service names (for example `DATABASE__HOSTNAME=tasks.postgres_db` in `swarm/env/prod.env`, `tasks.nextcloud_db`/`tasks.nextcloud_redis`, `tasks.docmost_redis`, `tasks.openwebui_chromadb`/`tasks.openwebui_ollama`). The services must share an overlay network for `tasks.*` DNS to resolve.
 - Remove search domains from the LXCs (`pct set <vmid> --delete searchdomain`): combined with public `*.furyhawk.lol` wildcard DNS, a search domain hijacks single-label lookups to the public IP.
 - LAN DNS is split-horizon: both Pi-holes resolve `dev.furyhawk.lol` → `192.168.50.241` and production `furyhawk.lol` (apex + subdomains) → `192.168.50.250`, while public DNS still resolves to the WAN IP.
