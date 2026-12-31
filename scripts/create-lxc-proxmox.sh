@@ -61,7 +61,7 @@ DISK_STORAGE="${DISK_STORAGE:-ceph_pool}"    # Proxmox storage for the rootfs (c
 DISK_SIZE="${DISK_SIZE:-}"                   # GiB
 FEATURES="${FEATURES:-}"
 DATA_PATH="${DATA_PATH:-}"                   # CephFS host path (e.g. /mnt/pve/cephfs/cloudy-dev) or Proxmox volume for /mnt/data
-MEDIA_PATH="${MEDIA_PATH:-}"                 # host path for /var/media (prod profiles default to /mnt/media)
+MEDIA_PATH="${MEDIA_PATH:-}"                 # host path for /var/media (prod profiles default to /mnt/pve/media)
 TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
 TEMPLATE="${TEMPLATE:-}"
 TEMPLATE_SERIES="${TEMPLATE_SERIES:-debian-12-standard}"
@@ -109,7 +109,7 @@ Environment (all optional; profile defaults are applied when unset):
   DATA_PATH=/mnt/pve/cephfs/cloudy-dev
                                CephFS host dir (or volume) mounted at /mnt/data;
                                must be on a mounted CephFS (storage ID from pvesm status)
-  MEDIA_PATH=/mnt/media        Host dir or CIFS/NFS mount exported at /var/media
+  MEDIA_PATH=/mnt/pve/media    Host dir or CIFS/NFS mount exported at /var/media
                                (enable external media volumes; unset for dev)
   TEMPLATE=local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
                                Existing LXC template (otherwise auto-downloaded)
@@ -149,7 +149,7 @@ apply_profile() {
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
       DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-prod}"
-      MEDIA_PATH="${MEDIA_PATH:-/mnt/media}"
+      MEDIA_PATH="${MEDIA_PATH:-/mnt/pve/media}"
       ;;
     prod-worker)
       VMID="${VMID:-251}" LXC_NAME="${LXC_NAME:-cloudy-prod-02}" LXC_IP="${LXC_IP:-${IP_PREFIX}.251}"
@@ -157,7 +157,7 @@ apply_profile() {
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
       DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-prod}"
-      MEDIA_PATH="${MEDIA_PATH:-/mnt/media}"
+      MEDIA_PATH="${MEDIA_PATH:-/mnt/pve/media}"
       ;;
     *) die "unknown profile: ${profile}" ;;
   esac
@@ -263,12 +263,30 @@ is_cephfs_path() {
   grep -Eq '^ceph(fs)?$' <<< "$(findmnt -n -o FSTYPE -T "$path" 2>/dev/null)"
 }
 
+pve_storage_mountpoint() {
+  local path="$1"
+  while [[ ! -e "$path" ]]; do
+    path="$(dirname -- "$path")"
+  done
+  findmnt -n -o TARGET -T "$path" 2>/dev/null
+}
+
+ensure_pve_storage_mounted() {
+  local path="$1"
+  [[ "$path" == /mnt/pve/* ]] || return 0
+  [[ "$(pve_storage_mountpoint "$path")" == /mnt/pve/* ]] && return 0
+  # PVE mounts managed storages lazily; trigger activation only when the path is not already mounted.
+  pvesm status >/dev/null 2>&1 || true
+  [[ "$(pve_storage_mountpoint "$path")" == /mnt/pve/* ]]
+}
+
 prepare_data_path() {
   [[ -n "$DATA_PATH" ]] || return 0
   case "$DATA_PATH" in
     /mnt/pve/*)
-      is_cephfs_path "$DATA_PATH" ||
+      if ! ensure_pve_storage_mounted "$DATA_PATH" || ! is_cephfs_path "$DATA_PATH"; then
         die "DATA_PATH '${DATA_PATH}' is not on a mounted CephFS (check pvesm status / storage ID; expected /mnt/pve/cephfs/...)"
+      fi
       ;;
   esac
   case "$DATA_PATH" in
@@ -342,6 +360,10 @@ install_ssh_key() {
 
 prepare_media_path() {
   [[ -n "$MEDIA_PATH" ]] || return 0
+  if [[ "$MEDIA_PATH" == /mnt/pve/* ]]; then
+    ensure_pve_storage_mounted "$MEDIA_PATH" ||
+      die "MEDIA_PATH '${MEDIA_PATH}' is not a mounted PVE storage (check 'pvesm status')"
+  fi
   [[ -d "$MEDIA_PATH" ]] || die "MEDIA_PATH '${MEDIA_PATH}' does not exist on this Proxmox host"
   ls -- "$MEDIA_PATH" >/dev/null 2>&1 ||
     die "MEDIA_PATH '${MEDIA_PATH}' is not readable/mounted (pass MEDIA_PATH= to skip)"
@@ -392,11 +414,16 @@ create_ct() {
   fi
   local mp_index=0
   if [[ -n "$DATA_PATH" ]]; then
-    args+=("--mp${mp_index}" "${DATA_PATH},mp=/mnt/data,backup=0")
+    local data_mp="${DATA_PATH},mp=/mnt/data,backup=0,mountoptions=noatime"
+    # CephFS host paths are mounted cluster-wide; mark them shared so the CT can migrate.
+    if [[ "$DATA_PATH" == /mnt/pve/* ]]; then
+      data_mp+=",shared=1"
+    fi
+    args+=("--mp${mp_index}" "$data_mp")
     mp_index=$((mp_index + 1))
   fi
   if [[ -n "$MEDIA_PATH" ]]; then
-    args+=("--mp${mp_index}" "${MEDIA_PATH},mp=/var/media,shared=1")
+    args+=("--mp${mp_index}" "${MEDIA_PATH},mp=/var/media,shared=1,mountoptions=noatime")
   fi
 
   pct create "$VMID" "$TEMPLATE" "${args[@]}" >/dev/null
