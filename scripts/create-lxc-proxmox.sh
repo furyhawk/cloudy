@@ -145,7 +145,7 @@ apply_profile() {
       ;;
     prod-manager)
       VMID="${VMID:-250}" LXC_NAME="${LXC_NAME:-cloudy-prod-01}" LXC_IP="${LXC_IP:-${IP_PREFIX}.250}"
-      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-8192}" DISK_SIZE="${DISK_SIZE:-200}"
+      CORES="${CORES:-4}" MEMORY_MB="${MEMORY_MB:-16384}" DISK_SIZE="${DISK_SIZE:-200}"
       NAMESERVER="${NAMESERVER:-$GATEWAY}"
       FEATURES="${FEATURES:-nesting=1,keyctl=1}"
       DATA_PATH="${DATA_PATH:-/mnt/pve/cephfs/cloudy-prod}"
