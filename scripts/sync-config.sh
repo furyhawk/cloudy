@@ -19,7 +19,7 @@ fi
 
 TARGET="${1:-}"
 if [ -z "$TARGET" ]; then
-  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|all>" >&2
+  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|weknora|all>" >&2
   exit 2
 fi
 
@@ -161,6 +161,13 @@ sync_forgejo() {
   ensure_dir /mnt/data/forgejo/data
 }
 
+sync_weknora() {
+  echo "Setting up weknora data directories on host..."
+  for dir in weknora_postgres weknora_redis weknora_files; do
+    ensure_dir "/mnt/data/$dir"
+  done
+}
+
 case "$TARGET" in
   traefik) sync_traefik ;;
   crowdsec) sync_crowdsec ;;
@@ -170,6 +177,7 @@ case "$TARGET" in
   homeassistant) sync_homeassistant ;;
   mailserver) sync_mailserver ;;
   forgejo) sync_forgejo ;;
+  weknora) sync_weknora ;;
   all)
     sync_traefik
     sync_crowdsec
@@ -178,6 +186,7 @@ case "$TARGET" in
     sync_prometheus
     sync_homeassistant
     sync_forgejo
+    sync_weknora
     ;;
   *)
     echo "Unknown sync target: $TARGET" >&2

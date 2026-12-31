@@ -78,10 +78,12 @@ services:
     read_only: true
     cap_drop:
       - ALL
-    security_opt:
-      - no-new-privileges:true
-    tmpfs:
-      - /tmp:rw,nosuid,nodev,size=1g,mode=1777
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 1073741824
+          mode: 1777
     expose:
       - "50051"
     environment:
@@ -125,8 +127,8 @@ services:
       AUTO_RECOVER_DIRTY: "true"
       WEKNORA_SANDBOX_DOCKER_ENABLED: "false"
       WEKNORA_SANDBOX_ALLOW_PRIVATE_ENDPOINTS: "false"
-      APP_EXTERNAL_URL: "https://weknora.${DOMAIN}"
-      FRONTEND_BASE_URL: "https://weknora.${DOMAIN}"
+      APP_EXTERNAL_URL: "https://kb.${DOMAIN}"
+      FRONTEND_BASE_URL: "https://kb.${DOMAIN}"
       DISABLE_REGISTRATION: "${WEKNORA_DISABLE_REGISTRATION:-true}"
       WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED: "${WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED:-true}"
       WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL: "${WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL:-}"
@@ -191,7 +193,7 @@ services:
         - traefik.swarm.network=traefik-public
         - traefik.constraint-label=traefik-public
         - traefik.http.routers.weknora.entrypoints=https
-        - traefik.http.routers.weknora.rule=Host(`weknora.${DOMAIN}`)
+        - traefik.http.routers.weknora.rule=Host(`kb.${DOMAIN}`)
         - traefik.http.routers.weknora.tls.certresolver=le
         - traefik.http.routers.weknora.service=weknora_ui
         - traefik.http.services.weknora_ui.loadbalancer.server.port=80

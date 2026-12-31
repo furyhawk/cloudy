@@ -96,7 +96,7 @@ Active production stacks (`make deploy-all ENV=prod SWARM_HOST=root@192.168.50.2
 | `secondary` | `swarm/secondary.yml` | Glance (`home`), CyberChef (`cook`), LibreSpeed (`speed`), Linx (`linx`), Wetty (`terminal`), Whisper (`whisper`) |
 | `wekan` | `swarm/wekan.yml` | WeKan + FerretDB (`board.<domain>`) |
 | `cinder` | `swarm/cinder.yml` | Cinder app (`cinder.<domain>`) |
-| `weknora` | `swarm/weknora.yml` | WeKnora knowledge base + Docreader + Postgres/ParadeDB + Redis (`weknora.<domain>`) |
+| `weknora` | `swarm/weknora.yml` | WeKnora knowledge base + Docreader + Postgres/ParadeDB + Redis (`kb.<domain>`) |
 
 Additional optional stack files live in `swarm/` (for example `adguardhome`, `esphome`, `ghost`, `gitea`, `librechat`, `mailserver`, `outline`, `seafile`, `semaphore`, `thelounge`). Deploy any of them with `make deploy-<stack> ENV=<env> SWARM_HOST=root@<manager>` or `make deploy-stack STACK=<stack>`. Retired stacks (standalone `grafana`/`prometheus`, `swarmpit`, `swarmprom`, `registry`), the old local-Compose path and migration artifacts are indexed in [`archive/README.md`](archive/README.md).
 
