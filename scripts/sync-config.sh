@@ -19,7 +19,7 @@ fi
 
 TARGET="${1:-}"
 if [ -z "$TARGET" ]; then
-  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|weknora|all>" >&2
+  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|searxng|weknora|all>" >&2
   exit 2
 fi
 
@@ -161,6 +161,13 @@ sync_forgejo() {
   ensure_dir /mnt/data/forgejo/data
 }
 
+sync_searxng() {
+  echo "Setting up searxng config on host..."
+  ensure_dir /mnt/data/config/searxng
+  copy_file ./swarm/searxng/limiter.toml /mnt/data/config/searxng/limiter.toml
+  copy_file ./swarm/searxng/settings.yml /mnt/data/config/searxng/settings.yml
+}
+
 sync_weknora() {
   echo "Setting up weknora data directories on host..."
   for dir in weknora_postgres weknora_redis weknora_files; do
@@ -177,6 +184,7 @@ case "$TARGET" in
   homeassistant) sync_homeassistant ;;
   mailserver) sync_mailserver ;;
   forgejo) sync_forgejo ;;
+  searxng) sync_searxng ;;
   weknora) sync_weknora ;;
   all)
     sync_traefik
@@ -186,6 +194,7 @@ case "$TARGET" in
     sync_prometheus
     sync_homeassistant
     sync_forgejo
+    sync_searxng
     sync_weknora
     ;;
   *)

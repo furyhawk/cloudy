@@ -60,7 +60,8 @@ docker_run = $(if $(SWARM_HOST),ssh $(SWARM_HOST) 'docker $(1)',docker $(DOCKER_
 	deploy-crowdsec register-crowdsec-bouncer enroll-crowdsec deploy-crowdsec-all remove-crowdsec \
 	remove-authentik setup-secondary deploy-secondary setup-mailserver deploy-mailserver \
 	setup-homeassistant deploy-homeassistant setup-grafana setup-prometheus deploy-monitoring \
-	build-nodepad deploy-nodepad setup-forgejo deploy-forgejo setup-weknora deploy-weknora \
+	build-nodepad deploy-nodepad setup-forgejo deploy-forgejo setup-searxng deploy-searxng \
+	setup-weknora deploy-weknora \
 	k8s-provision provision-lxc bootstrap pihole \
 	sync-stack sync-env deploy-stack update-stack deploy-all remove-stack \
 	stack-ls stack-services stack-ps service-ps status logs logs-follow \
@@ -134,7 +135,7 @@ remove-crowdsec: remove-stack
 # order matters: core creates traefik-public before consuming stacks.
 SIMPLE_DEPLOY_STACKS := adguardhome apps authentik cinder docmost emqx esphome \
 	gitea ghost librechat nextcloud openwebui outline portainer seafile \
-	searxng semaphore services thelounge wekan
+	semaphore services thelounge wekan
 
 define DEPLOY_STACK_TARGET
 deploy-$(1): STACK := $(1)
@@ -182,6 +183,11 @@ deploy-nodepad: build-nodepad deploy-stack
 deploy-forgejo: setup-forgejo deploy-stack
 setup-forgejo:
 	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh forgejo
+
+deploy-searxng: STACK := searxng
+deploy-searxng: setup-searxng deploy-stack
+setup-searxng:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh searxng
 
 deploy-weknora: STACK := weknora
 deploy-weknora: setup-weknora deploy-stack

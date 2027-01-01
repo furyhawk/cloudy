@@ -43,7 +43,7 @@
 - Proxmox Pi-hole DNS config: `make pihole ENV=dev`
 - Proxmox stack deploy: `make deploy-stack ENV=dev STACK=<stack> SWARM_HOST=root@192.168.50.241` (or `DOCKER_CONTEXT=cloudy-dev` when a local Docker CLI is available)
 - Swarm stack update/maintenance: `make update-stack`, `make validate-stack`, `make status`, `make logs`, `make update-service`, `make rollback-service`, `make scale-service`, `make remove-stack`, `make deploy-all` (all honor `SWARM_HOST` and `ENV`)
-- Config sync helper: `SWARM_HOST=root@<manager> ./scripts/sync-config.sh traefik|crowdsec|grafana|prometheus|homeassistant|mailserver|glance|forgejo`
+- Config sync helper: `SWARM_HOST=root@<manager> ./scripts/sync-config.sh traefik|crowdsec|grafana|prometheus|homeassistant|mailserver|glance|forgejo|searxng`
 - Backup/restore: `./scripts/backup.sh --dry-run` and `./scripts/restore.sh <archive> --verify`
 - Ansible RKE2 cluster bootstrap: `cd ansible/rke2 && ansible-playbook site.yaml -i inventory/hosts.ini --key-file ~/.ssh/id_rsa -K`
 

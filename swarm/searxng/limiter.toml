@@ -1,6 +1,17 @@
 # This configuration file updates the default configuration file
 # See https://github.com/searxng/searxng/blob/master/searx/botdetection/limiter.toml
 
+[botdetection]
+
+# Traefik reaches SearXNG over Swarm overlay networks (traefik-public 10.0.1.0/24);
+# without these ranges X-Forwarded-For is discarded and all clients share one limiter bucket.
+trusted_proxies = [
+  '127.0.0.0/8',
+  '::1',
+  '10.0.0.0/8',
+  'fd00::/8',
+]
+
 [botdetection.ip_limit]
 # activate link_token method in the ip_limit method
 link_token = true

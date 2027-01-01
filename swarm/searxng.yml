@@ -51,6 +51,8 @@ services:
     environment:
       - LIMITER=true
       - SEARXNG_BASE_URL=https://search.${DOMAIN}/
+      # Required by the OpenStreetMap engine (general.contact_url)
+      - SEARXNG_CONTACT_URL=https://search.${DOMAIN}/
       - SEARXNG_VALKEY_URL=valkey://tasks.valkey_valkey:6379/0
       - SEARXNG_SECRET=${SEARXNG_SECRET:?SEARXNG_SECRET is required}
       - SEARXNG_LIMITER=true
