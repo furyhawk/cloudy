@@ -27,6 +27,7 @@
 - `webhook/`: Poetry-managed Flask app with pytest tests.
 - `src/`: Streamlit app and Python requirements.
 - `scripts/`: provisioning/config-sync scripts (`create-lxc-proxmox.sh`, `create-k8s-proxmox.sh`, `sync-config.sh`, `backup.sh`, `restore.sh`) and `scripts/check/` validation scripts.
+- `docs/`: architecture overview — `architecture.html` (presentation page with interactive service map) and `architecture.md` (Mermaid source).
 - `archive/`: historical Compose, Swarm, Ansible and cluster material; see `archive/README.md`.
 
 ## Build Commands

@@ -1,0 +1,1118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Architecture overview for the cloudy self-hosted home server: Docker Swarm on Proxmox LXCs, Traefik edge, CrowdSec, Authentik, split-horizon Pi-hole DNS, CephFS storage, and monitoring.">
+<title>Cloudy — Self-Hosted Architecture</title>
+<style>
+:root {
+  --bg: #f8fafc;
+  --bg-elev: #ffffff;
+  --fg: #0f172a;
+  --muted: #475569;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --accent: #4f46e5;
+  --accent-2: #0891b2;
+  --accent-soft: #eef2ff;
+  --code-bg: #f1f5f9;
+  --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 10px 30px rgba(15, 23, 42, .06);
+}
+:root[data-theme="dark"] {
+  --bg: #0b1120;
+  --bg-elev: #111827;
+  --fg: #e5e7eb;
+  --muted: #94a3b8;
+  --border: #1e293b;
+  --border-strong: #334155;
+  --accent: #818cf8;
+  --accent-2: #22d3ee;
+  --accent-soft: #1e1b4b;
+  --code-bg: #0f172a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 34px rgba(0, 0, 0, .35);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+p a, li a, td a { text-underline-offset: 3px; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: .86em;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: .08em .36em;
+  white-space: nowrap;
+}
+pre code { border: 0; background: none; padding: 0; white-space: inherit; }
+.wrap { width: min(1160px, calc(100% - 2.5rem)); margin-inline: auto; }
+.skip { position: absolute; left: -9999px; top: .5rem; z-index: 100; background: var(--bg-elev); padding: .6rem 1rem; border-radius: 8px; }
+.skip:focus { left: .5rem; }
+
+/* Top bar */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.topbar-inner { display: flex; align-items: center; gap: 1rem; min-height: 60px; }
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--fg);
+  text-decoration: none;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  font-size: 1.05rem;
+  white-space: nowrap;
+}
+.brand::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+.topnav { display: flex; gap: .15rem; flex: 1; overflow-x: auto; scrollbar-width: none; }
+.topnav::-webkit-scrollbar { display: none; }
+.topnav a {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: .86rem;
+  font-weight: 600;
+  padding: .38rem .65rem;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.topnav a:hover { color: var(--fg); background: var(--accent-soft); }
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: .35rem .72rem;
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.theme-toggle:hover { background: var(--accent-soft); }
+.theme-toggle:focus-visible, .btn:focus-visible, .viewer-controls button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Hero */
+.hero {
+  padding: clamp(3.5rem, 8vw, 5.5rem) 0 3rem;
+  background:
+    radial-gradient(1000px 460px at 12% -10%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 62%),
+    radial-gradient(820px 400px at 100% 0%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 58%);
+  border-bottom: 1px solid var(--border);
+}
+.eyebrow {
+  margin: 0;
+  text-transform: uppercase;
+  letter-spacing: .15em;
+  font-size: .74rem;
+  font-weight: 800;
+  color: var(--accent);
+}
+.hero h1 {
+  margin: .65rem 0 1rem;
+  font-size: clamp(2.3rem, 5.2vw, 3.7rem);
+  line-height: 1.04;
+  letter-spacing: -.035em;
+}
+.hero h1 .grad {
+  background: linear-gradient(100deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.lede { margin: 0; max-width: 48rem; font-size: clamp(1rem, 1.7vw, 1.16rem); color: var(--muted); }
+.hero-actions { display: flex; flex-wrap: wrap; gap: .7rem; margin: 1.75rem 0 2.4rem; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .62rem 1.05rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--fg);
+  font-size: .88rem;
+  font-weight: 650;
+  text-decoration: none;
+  transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
+}
+.btn:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 86%, black); }
+.stats {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: .75rem;
+  margin: 0;
+  padding: 0;
+}
+.stats li {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elev);
+  padding: .95rem 1.05rem;
+  box-shadow: var(--shadow);
+}
+.stats strong { display: block; font-size: 1.55rem; line-height: 1.2; color: var(--accent); letter-spacing: -.02em; }
+.stats span { font-size: .8rem; color: var(--muted); }
+
+/* Sections */
+.section { padding: clamp(2.6rem, 5vw, 3.6rem) 0; border-bottom: 1px solid var(--border); scroll-margin-top: 5rem; }
+.section-head { max-width: 52rem; margin-bottom: 1.7rem; }
+.section-num { display: inline-block; font-size: .74rem; font-weight: 800; letter-spacing: .14em; color: var(--accent); }
+.section-head h2 { margin: .35rem 0 .55rem; font-size: clamp(1.55rem, 3vw, 2.1rem); letter-spacing: -.025em; line-height: 1.15; }
+.section-head p { margin: 0; color: var(--muted); font-size: .98rem; }
+
+/* Blueprint overview */
+.blueprint {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--bg-elev);
+  padding: clamp(1rem, 2.6vw, 1.9rem);
+  box-shadow: var(--shadow);
+}
+.bp-layer { display: grid; grid-template-columns: minmax(160px, 205px) 1fr; gap: 1.3rem; align-items: start; }
+.bp-step { font-size: .7rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.bp-rail h3 { margin: .3rem 0 .35rem; font-size: 1.02rem; letter-spacing: -.01em; }
+.bp-rail p { margin: 0; font-size: .83rem; line-height: 1.5; color: var(--muted); }
+.bp-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: .85rem; }
+.bp-card {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  padding: 1rem 1.05rem;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.bp-card:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); transform: translateY(-1px); }
+.bp-card h4 { margin: .35rem 0 .4rem; font-size: .98rem; line-height: 1.35; }
+.bp-card p { margin: 0; font-size: .84rem; line-height: 1.55; color: var(--muted); }
+.bp-tag { font-size: .66rem; font-weight: 800; letter-spacing: .11em; text-transform: uppercase; color: var(--accent-2); }
+.bp-card.accent {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: linear-gradient(180deg, var(--accent-soft), var(--bg));
+  grid-column: span 2;
+}
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .75rem; }
+.chip {
+  font-size: .73rem;
+  font-weight: 600;
+  padding: .24rem .6rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: var(--bg-elev);
+  color: var(--fg);
+}
+.bp-nodes { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; }
+.node-pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  font-size: .78rem;
+  padding: .38rem .75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+}
+.node-pill strong { color: var(--fg); }
+.bp-link { height: 38px; display: flex; justify-content: center; position: relative; }
+.bp-link::before {
+  content: "";
+  width: 2px;
+  height: 100%;
+  background: linear-gradient(var(--border-strong), var(--accent));
+  opacity: .55;
+}
+.bp-link::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 8px solid var(--accent);
+  opacity: .75;
+}
+
+/* Request path steps */
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(255px, 1fr));
+  gap: 1rem;
+}
+.steps li {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elev);
+  padding: 1.15rem 1.15rem 1.05rem;
+  box-shadow: var(--shadow);
+}
+.step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--accent);
+  font-size: .82rem;
+  font-weight: 800;
+  margin-bottom: .6rem;
+}
+.steps h3 { margin: 0 0 .35rem; font-size: .98rem; }
+.steps p { margin: 0; font-size: .86rem; line-height: 1.55; color: var(--muted); }
+
+/* Service map viewer */
+.viewer {
+  position: relative;
+  height: min(78vh, 760px);
+  min-height: 440px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background-color: #fff;
+  background-image: radial-gradient(#e2e8f0 1px, transparent 1px);
+  background-size: 22px 22px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: var(--shadow);
+}
+.viewer.grabbing { cursor: grabbing; }
+.viewer:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.viewer-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+.viewer-stage svg { display: block; max-width: none; }
+.viewer-controls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .94);
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .14);
+}
+.viewer-controls button {
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 650;
+  color: #1e293b;
+  background: #fff;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: .34rem .58rem;
+  cursor: pointer;
+}
+.viewer-controls button:hover { background: #f1f5f9; }
+.viewer-hint {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 2;
+  pointer-events: none;
+  font-size: .73rem;
+  font-weight: 600;
+  color: #475569;
+  background: rgba(255, 255, 255, .93);
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  padding: .28rem .7rem;
+}
+.viewer-caption { margin: .9rem 0 0; font-size: .84rem; color: var(--muted); }
+.noscript-note { margin-top: .85rem; padding: .75rem .9rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elev); font-size: .86rem; }
+
+/* Details / source */
+.source-details {
+  margin-top: 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+.source-details summary { padding: .8rem 1rem; cursor: pointer; font-size: .88rem; font-weight: 650; }
+.source-details pre {
+  margin: 0;
+  padding: 1rem;
+  overflow-x: auto;
+  background: var(--code-bg);
+  border-top: 1px solid var(--border);
+  font-size: .78rem;
+  line-height: 1.55;
+}
+
+/* Tables */
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+table { width: 100%; border-collapse: collapse; font-size: .88rem; min-width: 660px; }
+th, td { text-align: left; padding: .72rem 1rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+th {
+  font-size: .71rem;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  color: var(--muted);
+  background: var(--bg);
+  white-space: nowrap;
+}
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+td:first-child { white-space: nowrap; font-weight: 650; }
+.table-note { margin: .8rem 0 0; font-size: .82rem; color: var(--muted); }
+.chips-row { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .85rem; }
+
+/* Rules + operations */
+.rules-grid, .ops-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+.rule {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 14px 14px 0;
+  background: var(--bg-elev);
+  padding: 1rem 1.1rem;
+}
+.rule h3 { margin: 0 0 .35rem; font-size: .95rem; }
+.rule p { margin: 0; font-size: .85rem; line-height: 1.55; color: var(--muted); }
+.op-card {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elev);
+  padding: 1.15rem;
+  box-shadow: var(--shadow);
+}
+.op-card h3 { margin: 0 0 .45rem; font-size: .98rem; }
+.op-card p { margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); }
+.op-card pre {
+  margin: 0;
+  padding: .78rem .85rem;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--code-bg);
+  font-size: .77rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.op-card ul { margin: 0; padding-left: 1.15rem; font-size: .85rem; color: var(--muted); }
+.op-card li + li { margin-top: .3rem; }
+.repo-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .65rem; margin-top: 1rem; }
+.repo-item { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elev); padding: .7rem .8rem; font-size: .8rem; }
+.repo-item code { font-weight: 700; }
+.repo-item span { display: block; color: var(--muted); margin-top: .2rem; }
+
+/* Footer */
+.footer { padding: 2rem 0 2.5rem; }
+.footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .8rem; align-items: center; }
+.footer p { margin: 0; font-size: .84rem; color: var(--muted); }
+.footer-links { display: flex; flex-wrap: wrap; gap: .9rem; }
+
+@media (max-width: 860px) {
+  .bp-layer { grid-template-columns: 1fr; gap: .8rem; }
+  .bp-card.accent { grid-column: auto; }
+  .bp-link { height: 28px; }
+}
+@media (max-width: 680px) {
+  .wrap { width: calc(100% - 1.8rem); }
+  .topbar-inner { flex-wrap: wrap; justify-content: space-between; padding: .5rem 0 .2rem; row-gap: .1rem; }
+  .topnav { order: 3; flex-basis: 100%; padding-bottom: .25rem; }
+  .section { scroll-margin-top: 7rem; }
+  .hero { padding-top: 2.6rem; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .viewer { height: 68vh; min-height: 380px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="#top">cloudy</a>
+    <nav class="topnav" aria-label="Page sections">
+      <a href="#overview">Overview</a>
+      <a href="#request-path">Request path</a>
+      <a href="#service-map">Service map</a>
+      <a href="#stacks">Stacks</a>
+      <a href="#infrastructure">Infrastructure</a>
+      <a href="#rules">Design rules</a>
+      <a href="#operations">Operations</a>
+    </nav>
+    <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch color theme">
+      <span id="themeIcon" aria-hidden="true">☾</span>
+      <span id="themeLabel">Dark</span>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="top">
+    <div class="wrap">
+      <p class="eyebrow">Home server infrastructure</p>
+      <h1>Self-hosted <span class="grad">architecture</span></h1>
+      <p class="lede">Docker Swarm stacks on Proxmox LXCs, fronted by a Traefik edge with Let's Encrypt certificates, CrowdSec protection, Authentik SSO, and split-horizon DNS via Pi-hole — with state on CephFS and CIFS media storage.</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="#overview">Explore the architecture</a>
+        <a class="btn" href="architecture.md">Markdown &amp; Mermaid source</a>
+        <a class="btn" href="https://github.com/furyhawk/cloudy">GitHub repository</a>
+      </div>
+      <ul class="stats">
+        <li><strong>20</strong><span>production stacks</span></li>
+        <li><strong>2</strong><span>Swarm nodes</span></li>
+        <li><strong>3</strong><span>Proxmox nodes</span></li>
+        <li><strong>60+</strong><span>routed hostnames</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" id="overview">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="section-num">01</span>
+        <h2>Architecture at a glance</h2>
+        <p>Traffic enters through OPNsense, resolves through Pi-hole's split-horizon DNS, and is routed by Traefik on the Swarm manager into overlay-isolated stacks backed by CephFS and CIFS.</p>
+      </header>
+
+      <div class="blueprint">
+        <div class="bp-layer">
+          <div class="bp-rail">
+            <span class="bp-step">01 · Access</span>
+            <h3>DNS &amp; entry</h3>
+            <p>Clients resolve internally through Pi-hole and reach the edge via OPNsense DNAT.</p>
+          </div>
+          <div class="bp-cards">
+            <article class="bp-card">
+              <span class="bp-tag">Internet</span>
+              <h4>Public DNS</h4>
+              <p><code>*.furyhawk.lol</code> points at the WAN IP for remote access. LAN clients get split-horizon answers from Pi-hole instead of hairpinning through WAN NAT.</p>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">Gateway</span>
+              <h4>OPNsense <code>.1</code></h4>
+              <p>LAN gateway, DHCP, and DNAT for web, mail, MQTT, and websocket traffic forwarded to the Swarm manager.</p>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">DNS</span>
+              <h4>Pi-hole ×2</h4>
+              <p>Primary <code>.155</code> (<code>pi.local</code>) and secondary <code>.240</code> (LXC 240) serve split-horizon wildcards: <code>furyhawk.lol</code> → <code>.250</code> and <code>dev.furyhawk.lol</code> → <code>.241</code>.</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="bp-link" aria-hidden="true"></div>
+
+        <div class="bp-layer">
+          <div class="bp-rail">
+            <span class="bp-step">02 · Edge</span>
+            <h3>Traefik &amp; middleware</h3>
+            <p>TLS termination, routing, attack protection, and SSO gatekeeping.</p>
+          </div>
+          <div class="bp-cards">
+            <article class="bp-card accent">
+              <span class="bp-tag">Edge router</span>
+              <h4>Traefik v3.8.3 on <code>cloudy-prod-01</code></h4>
+              <p>Host-mode ports <code>80</code>/<code>443</code>, mail <code>25/587/993/995</code>, MQTT <code>1883/8083/8084</code>, and Xiaozhi WS <code>8033</code>. Discovers Swarm apps from service labels and non-Swarm hosts from <code>services.yml</code>.</p>
+              <div class="chips">
+                <span class="chip">Let's Encrypt DNS-01</span>
+                <span class="chip">CrowdSec bouncer</span>
+                <span class="chip">Authentik forwardAuth</span>
+                <span class="chip">Basic auth</span>
+              </div>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">File provider</span>
+              <h4>LAN hosts outside Swarm</h4>
+              <p>Routes for Proxmox, Pi-hole, Home Assistant, Xiaozhi, and RAG/AI hosts live in <code>swarm/traefik/services.yml</code>. Swarm apps never go there.</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="bp-link" aria-hidden="true"></div>
+
+        <div class="bp-layer">
+          <div class="bp-rail">
+            <span class="bp-step">03 · Workloads</span>
+            <h3>Production Swarm</h3>
+            <p>Twenty stacks run across two unprivileged Proxmox LXCs.</p>
+          </div>
+          <div class="bp-cards">
+            <div class="bp-nodes">
+              <span class="node-pill"><strong>cloudy-prod-01</strong> LXC 250 · <code>.250</code> · manager/leader + <code>.220</code> alias · 4c/16G</span>
+              <span class="node-pill"><strong>cloudy-prod-02</strong> LXC 251 · <code>.251</code> · worker · 4c/8G</span>
+            </div>
+            <article class="bp-card">
+              <span class="bp-tag">core &amp; services</span>
+              <h4>Shared core</h4>
+              <p><code>api_server</code> + <code>postgres_db</code>, RustFS S3 (<code>s3</code>/<code>storage</code>/<code>drive</code>), OSRM, Dozzle, whoami, gantry dashboard, and swarm-cronjob.</p>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">20 stacks</span>
+              <h4>Application stacks</h4>
+              <p>Nextcloud, Docmost, Open WebUI, SearXNG, EMQX, Forgejo, Home Assistant, WeKan, WeKnora, AFFiNE, Nodepad, Cinder, media, paste, notes, and more.</p>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">monitoring</span>
+              <h4>Prometheus + Grafana</h4>
+              <p>Prometheus scrapes Traefik metrics, node-exporter on both nodes, and blackbox HTTPS/TCP probes resolved through Pi-hole. Grafana tracks server health and TLS expiry.</p>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">identity</span>
+              <h4>Authentik SSO</h4>
+              <p>Server/worker + Redis + Postgres. The embedded forward-auth outpost protects admin and internal apps through <code>authentik-fwd@file</code>.</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="bp-link" aria-hidden="true"></div>
+
+        <div class="bp-layer">
+          <div class="bp-rail">
+            <span class="bp-step">04 · Platform</span>
+            <h3>Proxmox, storage &amp; dev</h3>
+            <p>Three Proxmox nodes provide LXCs, Ceph storage, and the shared media mount.</p>
+          </div>
+          <div class="bp-cards">
+            <article class="bp-card">
+              <span class="bp-tag">cluster norfolk</span>
+              <h4>Proxmox nodes</h4>
+              <p><code>dc00 .210</code> runs prod LXC 250/251; <code>dc10 .211</code> runs dev LXC 241, pihole LXC 240, and stopped legacy LXC 906; <code>dc09 .209</code> completes quorum.</p>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">storage</span>
+              <h4>CephFS &amp; CIFS</h4>
+              <p>Rootfs on <code>ceph_pool</code> RBD, shared state on CephFS <code>/mnt/data</code> (configs, DB data, <code>acme.json</code>, monitoring), media on CIFS <code>/var/media</code>.</p>
+            </article>
+            <article class="bp-card">
+              <span class="bp-tag">dev</span>
+              <h4>Dev Swarm</h4>
+              <p><code>cloudy-dev-01</code> (LXC 241, <code>.241</code>) runs only the core stack with an empty <code>dev_services.yml</code> and no CrowdSec, isolating cert issuance from production.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="request-path">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="section-num">02</span>
+        <h2>A request's path through the stack</h2>
+        <p>From DNS lookup to persistent state, every request follows the same six-step route.</p>
+      </header>
+      <ol class="steps">
+        <li>
+          <span class="step-num">1</span>
+          <h3>Resolve</h3>
+          <p>Pi-hole returns split-horizon answers: <code>furyhawk.lol</code> → <code>192.168.50.250</code> and <code>dev.furyhawk.lol</code> → <code>192.168.50.241</code>. Remote clients use public DNS pointing at the WAN IP.</p>
+        </li>
+        <li>
+          <span class="step-num">2</span>
+          <h3>Enter</h3>
+          <p>OPNsense DNAT forwards web (<code>80/443</code>), mail (<code>25/587/993/995</code>), MQTT (<code>1883/8083/8084</code>), and Xiaozhi WS (<code>8033</code>) to the Swarm manager.</p>
+        </li>
+        <li>
+          <span class="step-num">3</span>
+          <h3>Terminate &amp; route</h3>
+          <p>Traefik terminates TLS (Let's Encrypt via Namecheap DNS-01), redirects HTTP to HTTPS, and matches routers from Swarm labels or the file provider for non-Swarm hosts.</p>
+        </li>
+        <li>
+          <span class="step-num">4</span>
+          <h3>Protect</h3>
+          <p><code>crowdsec-bouncer@swarm</code> forwardAuth runs on the HTTPS entrypoint. Protected routes add <code>authentik-fwd@file</code>; dashboards use basic auth.</p>
+        </li>
+        <li>
+          <span class="step-num">5</span>
+          <h3>Serve</h3>
+          <p>Traefik forwards over the <code>traefik-public</code> overlay to the target service. Service-to-service calls use <code>tasks.&lt;service&gt;</code> DNS names because Swarm VIP/IPVS is unavailable in unprivileged LXCs.</p>
+        </li>
+        <li>
+          <span class="step-num">6</span>
+          <h3>Persist</h3>
+          <p>State lives on CephFS <code>/mnt/data</code> (config, databases, <code>acme.json</code>, Prometheus/Grafana) and the CIFS media share <code>/var/media</code>.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="section" id="service-map">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="section-num">03</span>
+        <h2>Production service map</h2>
+        <p>Interactive view of the production Swarm internals: edge middleware, shared core, application stacks, monitoring, and data paths. Drag to pan and zoom in on any area.</p>
+      </header>
+
+      <div class="viewer" id="diagramViewer" tabindex="0" aria-label="Interactive production service map. Drag to pan; hold Control or Command while scrolling to zoom.">
+        <div class="viewer-stage" id="diagramStage">
+<svg id="detailLR" width="1550.453125" xmlns="http://www.w3.org/2000/svg" class="flowchart" height="2130.375" viewBox="0 0 1550.453125 2130.375" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#detailLR{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px;fill:#1e293b;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#detailLR .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#detailLR .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#detailLR .error-icon{fill:#f8fafc;}#detailLR .error-text{fill:#070503;stroke:#070503;}#detailLR .edge-thickness-normal{stroke-width:1px;}#detailLR .edge-thickness-thick{stroke-width:3.5px;}#detailLR .edge-pattern-solid{stroke-dasharray:0;}#detailLR .edge-thickness-invisible{stroke-width:0;fill:none;}#detailLR .edge-pattern-dashed{stroke-dasharray:3;}#detailLR .edge-pattern-dotted{stroke-dasharray:2;}#detailLR .marker{fill:#64748b;stroke:#64748b;}#detailLR .marker.cross{stroke:#64748b;}#detailLR svg{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px;}#detailLR p{margin:0;}#detailLR .label{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;color:#1e293b;}#detailLR .cluster-label text{fill:#070503;}#detailLR .cluster-label span{color:#070503;}#detailLR .cluster-label span p{background-color:transparent;}#detailLR .label text,#detailLR span{fill:#1e293b;color:#1e293b;}#detailLR .node rect,#detailLR .node circle,#detailLR .node ellipse,#detailLR .node polygon,#detailLR .node path{fill:#eef2ff;stroke:#6366f1;stroke-width:1px;}#detailLR .rough-node .label text,#detailLR .node .label text,#detailLR .image-shape .label,#detailLR .icon-shape .label{text-anchor:middle;}#detailLR .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#detailLR .rough-node .label,#detailLR .node .label,#detailLR .image-shape .label,#detailLR .icon-shape .label{text-align:center;}#detailLR .node.clickable{cursor:pointer;}#detailLR .root .anchor path{fill:#64748b!important;stroke-width:0;stroke:#64748b;}#detailLR .arrowheadPath{fill:#000000;}#detailLR .edgePaths .path{stroke:#64748b;stroke-width:1px;}#detailLR .flowchart-link{stroke:#64748b;fill:none;}#detailLR .edgeLabel{background-color:#ecfeff;text-align:center;}#detailLR .edgeLabel p{background-color:#ecfeff;}#detailLR .edgeLabel rect{opacity:0.5;background-color:#ecfeff;fill:#ecfeff;}#detailLR .labelBkg{background-color:rgba(236, 254, 255, 0.5);}#detailLR .cluster rect{fill:#f8fafc;stroke:#cbd5e1;stroke-width:1px;}#detailLR .cluster text{fill:#070503;}#detailLR .cluster span{color:#070503;}#detailLR .node .collapsed-indicator{fill:#cbd5e1;stroke:none;opacity:0.6;}#detailLR .node .collapsed-separator{stroke:#cbd5e1;stroke-width:0.75px;}#detailLR div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:12px;background:#f8fafc;border:1px solid hsl(210, 0%, 88.0392156863%);border-radius:2px;pointer-events:none;z-index:100;}#detailLR .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#1e293b;}#detailLR rect.text{fill:none;stroke-width:0;}#detailLR .icon-shape,#detailLR .image-shape{background-color:#ecfeff;text-align:center;}#detailLR .icon-shape p,#detailLR .image-shape p{background-color:#ecfeff;padding:2px;}#detailLR .icon-shape .label rect,#detailLR .image-shape .label rect{opacity:0.5;background-color:#ecfeff;fill:#ecfeff;}#detailLR .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#detailLR .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#detailLR .node .neo-node{stroke:#6366f1;}#detailLR [data-look="neo"].node rect,#detailLR [data-look="neo"].cluster rect,#detailLR [data-look="neo"].node polygon{stroke:url(#detailLR-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#detailLR [data-look="neo"].swimlane.cluster rect{filter:none;}#detailLR [data-look="neo"].node path{stroke:url(#detailLR-gradient);stroke-width:1px;}#detailLR [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#detailLR [data-look="neo"].node .neo-line path{stroke:#6366f1;filter:none;}#detailLR [data-look="neo"].node circle{stroke:url(#detailLR-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#detailLR [data-look="neo"].node circle .state-start{fill:#000000;}#detailLR [data-look="neo"].icon-shape .icon{fill:url(#detailLR-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#detailLR [data-look="neo"].icon-shape .icon-neo path{stroke:url(#detailLR-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#detailLR :root{--mermaid-font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;}</style><g><marker id="detailLR_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="detailLR_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="detailLR_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="detailLR_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="detailLR_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="detailLR_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="detailLR_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="detailLR_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="detailLR_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="detailLR_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="detailLR_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="detailLR_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"><g class="cluster " id="detailLR-MON" data-look="classic"><rect style="" x="8" y="84.5" width="819.59375" height="261.5"></rect><g class="cluster-label " transform="translate(380.9921875, 84.5)"><foreignObject width="73.609375" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel "><p>Monitoring</p></span></div></foreignObject></g></g><g class="cluster " id="detailLR-APPS" data-look="classic"><rect style="" x="515.59375" y="366" width="312" height="599"></rect><g class="cluster-label " transform="translate(609.109375, 366)"><foreignObject width="124.96875" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel "><p>Application stacks</p></span></div></foreignObject></g></g><g class="cluster " id="detailLR-CORE" data-look="classic"><rect style="" x="515.59375" y="985" width="765.671875" height="438.125"></rect><g class="cluster-label " transform="translate(856.9765625, 985)"><foreignObject width="82.90625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel "><p>Shared core</p></span></div></foreignObject></g></g><g class="cluster " id="detailLR-EDGE" data-look="classic"><rect style="" x="8" y="1568.625" width="1534.453125" height="553.75"></rect><g class="cluster-label " transform="translate(661.4765625, 1568.625)"><foreignObject width="227.5" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel "><p>Edge and security - prod-01 .250</p></span></div></foreignObject></g></g></g><g class="edgePaths"><path d="M213.649,1829.875L245.507,1868.375C277.365,1906.875,341.081,1983.875,391.405,2022.375C441.729,2060.875,478.661,2060.875,505.384,2060.875C532.107,2060.875,548.62,2060.875,556.876,2060.875L565.133,2060.875" id="detailLR-L_TRAEFIK_BOUNCER_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_BOUNCER_0" data-points="W3sieCI6MjEzLjY0ODg0MDIwNjE4NTU4LCJ5IjoxODI5Ljg3NX0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoyMDYwLjg3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjIwNjAuODc1fSx7IngiOjU2OS4xMzI4MTI1LCJ5IjoyMDYwLjg3NX1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M774.055,2060.875L782.978,2060.875C791.901,2060.875,809.747,2060.875,832.643,2060.875C855.539,2060.875,883.484,2060.875,917.928,2060.875C952.372,2060.875,993.315,2060.875,1013.786,2060.875L1034.258,2060.875" id="detailLR-L_BOUNCER_CS_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_BOUNCER_CS_0" data-points="W3sieCI6Nzc0LjA1NDY4NzUsInkiOjIwNjAuODc1fSx7IngiOjgyNy41OTM3NSwieSI6MjA2MC44NzV9LHsieCI6OTExLjQyOTY4NzUsInkiOjIwNjAuODc1fSx7IngiOjEwMzguMjU3ODEyNSwieSI6MjA2MC44NzV9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M1212.273,2060.875L1223.772,2060.875C1235.271,2060.875,1258.268,2060.875,1274.1,2060.875C1289.932,2060.875,1298.599,2060.875,1306.599,2060.875C1314.599,2060.875,1321.932,2060.875,1325.599,2060.875L1329.266,2060.875" id="detailLR-L_CS_SP_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_CS_SP_0" data-points="W3sieCI6MTIxMi4yNzM0Mzc1LCJ5IjoyMDYwLjg3NX0seyJ4IjoxMjgxLjI2NTYyNSwieSI6MjA2MC44NzV9LHsieCI6MTMwNy4yNjU2MjUsInkiOjIwNjAuODc1fSx7IngiOjEzMzMuMjY1NjI1LCJ5IjoyMDYwLjg3NX1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M240.85,1829.875L268.175,1851.208C295.499,1872.542,350.148,1915.208,395.939,1936.542C441.729,1957.875,478.661,1957.875,503.914,1957.875C529.167,1957.875,542.74,1957.875,549.526,1957.875L556.313,1957.875" id="detailLR-L_TRAEFIK_AUTH_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_AUTH_0" data-points="W3sieCI6MjQwLjg1MDA2NjQ4OTM2MTcyLCJ5IjoxODI5Ljg3NX0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxOTU3Ljg3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE5NTcuODc1fSx7IngiOjU2MC4zMTI1LCJ5IjoxOTU3Ljg3NX1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M294,1815.764L312.466,1822.283C330.932,1828.801,367.865,1841.838,404.797,1848.357C441.729,1854.875,478.661,1854.875,503.862,1854.875C529.063,1854.875,542.531,1854.875,549.266,1854.875L556,1854.875" id="detailLR-L_TRAEFIK_ACME_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_ACME_0" data-points="W3sieCI6Mjk0LCJ5IjoxODE1Ljc2NDI5OTg1MDc1Nn0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxODU0Ljg3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE4NTQuODc1fSx7IngiOjU2MCwieSI6MTg1NC44NzV9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M294,1792.82L312.466,1796.079C330.932,1799.338,367.865,1805.857,404.797,1809.116C441.729,1812.375,478.661,1812.375,521.362,1717.75C564.062,1623.125,612.53,1433.875,636.763,1339.25L660.997,1244.625" id="detailLR-L_TRAEFIK_API_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_API_0" data-points="W3sieCI6Mjk0LCJ5IjoxNzkyLjgxOTY0OTkyNTM3OH0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxODEyLjM3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE4MTIuMzc1fSx7IngiOjY2MS45ODk4MDk5MjIwMTkzLCJ5IjoxMjQwLjc1fV0=" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M294,1769.875L312.466,1769.875C330.932,1769.875,367.865,1769.875,404.797,1769.875C441.729,1769.875,478.661,1769.875,520.956,1632.386C563.25,1494.897,610.906,1219.919,634.734,1082.43L658.562,944.941" id="detailLR-L_TRAEFIK_APPS_A_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_APPS_A_0" data-points="W3sieCI6Mjk0LCJ5IjoxNzY5Ljg3NX0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxNzY5Ljg3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE3NjkuODc1fSx7IngiOjY1OS4yNDU0NjUwMzk1Nzc5LCJ5Ijo5NDF9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M294,1746.93L312.466,1743.671C330.932,1740.412,367.865,1733.893,404.797,1730.634C441.729,1727.375,478.661,1727.375,520.71,1568.555C562.758,1409.736,609.922,1092.096,633.504,933.276L657.086,774.457" id="detailLR-L_TRAEFIK_APPS_B_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_APPS_B_0" data-points="W3sieCI6Mjk0LCJ5IjoxNzQ2LjkzMDM1MDA3NDYyMn0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxNzI3LjM3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE3MjcuMzc1fSx7IngiOjY1Ny42NzM0NjQ0NTU2ODExLCJ5Ijo3NzAuNX1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M294,1723.986L312.466,1717.467C330.932,1710.949,367.865,1697.912,404.797,1691.393C441.729,1684.875,478.661,1684.875,521.273,1497.224C563.885,1309.572,612.176,934.27,636.322,746.619L660.468,558.967" id="detailLR-L_TRAEFIK_OPTIONAL_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_OPTIONAL_0" data-points="W3sieCI6Mjk0LCJ5IjoxNzIzLjk4NTcwMDE0OTI0NH0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxNjg0Ljg3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE2ODQuODc1fSx7IngiOjY2MC45NzgyMjI2MjYwNDM5LCJ5Ijo1NTV9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M277.316,1709.875L298.563,1698.625C319.81,1687.375,362.303,1664.875,402.016,1653.625C441.729,1642.375,478.661,1642.375,513.99,1626.54C549.318,1610.704,583.042,1579.034,599.905,1563.199L616.767,1547.363" id="detailLR-L_TRAEFIK_LANHOSTS_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_LANHOSTS_0" data-points="W3sieCI6Mjc3LjMxNjE3NjQ3MDU4ODIzLCJ5IjoxNzA5Ljg3NX0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxNjQyLjM3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE2NDIuMzc1fSx7IngiOjYxOS42ODI0ODcyMDEzNjUyLCJ5IjoxNTQ0LjYyNX1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M248.987,1709.875L274.955,1691.542C300.924,1673.208,352.86,1636.542,397.295,1618.208C441.729,1599.875,478.661,1599.875,522.548,1378.975C566.434,1158.075,617.275,716.274,642.695,495.374L668.116,274.474" id="detailLR-L_TRAEFIK_PROM_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_TRAEFIK_PROM_0" data-points="W3sieCI6MjQ4Ljk4NzEzMjM1Mjk0MTE2LCJ5IjoxNzA5Ljg3NX0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoxNTk5Ljg3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjE1OTkuODc1fSx7IngiOjY2OC41NzMwMDMxMTIwMzMyLCJ5IjoyNzAuNX1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M782.875,1957.875L790.328,1957.875C797.781,1957.875,812.688,1957.875,834.113,1957.875C855.539,1957.875,883.484,1957.875,931.259,1831.061C979.033,1704.247,1046.637,1450.618,1080.438,1323.804L1114.24,1196.99" id="detailLR-L_AUTH_PG_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_AUTH_PG_0" data-points="W3sieCI6NzgyLjg3NSwieSI6MTk1Ny44NzV9LHsieCI6ODI3LjU5Mzc1LCJ5IjoxOTU3Ljg3NX0seyJ4Ijo5MTEuNDI5Njg3NSwieSI6MTk1Ny44NzV9LHsieCI6MTExNS4yNzAxNzc2MjU0Mjg1LCJ5IjoxMTkzLjEyNX1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M755.055,1203.25L767.145,1203.25C779.234,1203.25,803.414,1203.25,829.477,1203.25C855.539,1203.25,883.484,1203.25,913.18,1199.748C942.876,1196.246,974.322,1189.243,990.045,1185.741L1005.768,1182.239" id="detailLR-L_API_PG_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_API_PG_0" data-points="W3sieCI6NzU1LjA1NDY4NzUsInkiOjEyMDMuMjV9LHsieCI6ODI3LjU5Mzc1LCJ5IjoxMjAzLjI1fSx7IngiOjkxMS40Mjk2ODc1LCJ5IjoxMjAzLjI1fSx7IngiOjEwMDkuNjcxODc1LCJ5IjoxMTgxLjM2OTc0ODA5MTA0NTN9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M801.594,740.5L805.927,742.625C810.26,744.75,818.927,749,837.233,801.875C855.539,854.75,883.484,956.25,918.835,1016.785C954.186,1077.32,996.943,1096.89,1018.321,1106.675L1039.699,1116.46" id="detailLR-L_APPS_B_PG_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_APPS_B_PG_0" data-points="W3sieCI6ODAxLjU5Mzc1LCJ5Ijo3NDAuNX0seyJ4Ijo4MjcuNTkzNzUsInkiOjc1My4yNX0seyJ4Ijo5MTEuNDI5Njg3NSwieSI6MTA1Ny43NX0seyJ4IjoxMDQzLjMzNjE0NzAzMDY1MTMsInkiOjExMTguMTI1fV0=" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M801.594,909.438L805.927,910.76C810.26,912.083,818.927,914.729,837.233,946.531C855.539,978.333,883.484,1039.292,916.836,1065.455C950.188,1091.618,988.947,1082.986,1008.326,1078.67L1027.705,1074.353" id="detailLR-L_APPS_A_S3_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_APPS_A_S3_0" data-points="W3sieCI6ODAxLjU5Mzc1LCJ5Ijo5MDkuNDM3NX0seyJ4Ijo4MjcuNTkzNzUsInkiOjkxNy4zNzV9LHsieCI6OTExLjQyOTY4NzUsInkiOjExMDAuMjV9LHsieCI6MTAzMS42MDkzNzUsInkiOjEwNzMuNDgzODgzNDg5ODI1fV0=" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M801.594,869.75L805.927,869.75C810.26,869.75,818.927,869.75,837.233,869.75C855.539,869.75,883.484,869.75,910.778,866.838C938.072,863.925,964.715,858.1,978.037,855.188L991.358,852.276" id="detailLR-L_APPS_A_DATA_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_APPS_A_DATA_0" data-points="W3sieCI6ODAxLjU5Mzc1LCJ5Ijo4NjkuNzV9LHsieCI6ODI3LjU5Mzc1LCJ5Ijo4NjkuNzV9LHsieCI6OTExLjQyOTY4NzUsInkiOjg2OS43NX0seyJ4Ijo5OTUuMjY1NjI1LCJ5Ijo4NTEuNDIxMzIxODM2OTgwN31d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M779.627,583L787.621,576.063C795.616,569.125,811.605,555.25,833.572,548.313C855.539,541.375,883.484,541.375,925.1,577.782C966.716,614.188,1022.003,687.001,1049.646,723.408L1077.289,759.814" id="detailLR-L_APPS_B_DATA_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_APPS_B_DATA_0" data-points="W3sieCI6Nzc5LjYyNjk5MDk5NzIyOTksInkiOjU4M30seyJ4Ijo4MjcuNTkzNzUsInkiOjU0MS4zNzV9LHsieCI6OTExLjQyOTY4NzUsInkiOjU0MS4zNzV9LHsieCI6MTA3OS43MDgwMzUxMTk4NDAxLCJ5Ijo3NjN9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M786.775,798.5L793.578,794.292C800.381,790.083,813.988,781.667,834.763,777.458C855.539,773.25,883.484,773.25,922.52,762.247C961.556,751.244,1011.682,729.239,1036.746,718.236L1061.809,707.233" id="detailLR-L_APPS_A_MEDIA_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_APPS_A_MEDIA_0" data-points="W3sieCI6Nzg2Ljc3NTA5NzE1MDI1OTEsInkiOjc5OC41fSx7IngiOjgyNy41OTM3NSwieSI6NzczLjI1fSx7IngiOjkxMS40Mjk2ODc1LCJ5Ijo3NzMuMjV9LHsieCI6MTA2NS40NzEyODgyODIyOTAzLCJ5Ijo3MDUuNjI1fV0=" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M221.031,134.75L251.659,134.75C282.286,134.75,343.542,134.75,392.635,134.75C441.729,134.75,478.661,134.75,516.349,148.242C554.037,161.734,592.48,188.718,611.701,202.21L630.923,215.702" id="detailLR-L_GRAF_PROM_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_GRAF_PROM_0" data-points="W3sieCI6MjIxLjAzMTI1LCJ5IjoxMzQuNzV9LHsieCI6NDA0Ljc5Njg3NSwieSI6MTM0Ljc1fSx7IngiOjUxNS41OTM3NSwieSI6MTM0Ljc1fSx7IngiOjYzNC4xOTY0ODk3MjYwMjc0LCJ5IjoyMTh9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M243.539,215.25L270.415,215.25C297.292,215.25,351.044,215.25,396.387,215.25C441.729,215.25,478.661,215.25,506.816,217.051C534.97,218.852,554.347,222.454,564.035,224.255L573.724,226.056" id="detailLR-L_NODE_PROM_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_NODE_PROM_0" data-points="W3sieCI6MjQzLjUzOTA2MjUsInkiOjIxNS4yNX0seyJ4Ijo0MDQuNzk2ODc1LCJ5IjoyMTUuMjV9LHsieCI6NTE1LjU5Mzc1LCJ5IjoyMTUuMjV9LHsieCI6NTc3LjY1NjI1LCJ5IjoyMjYuNzg3MjU5NjE1Mzg0Nn1d" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M256.922,301.587L281.568,303.135C306.214,304.683,355.505,307.779,398.617,309.327C441.729,310.875,478.661,310.875,512.271,304.408C545.88,297.94,576.166,285.006,591.309,278.538L606.452,272.071" id="detailLR-L_BB_PROM_0" class=" edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_BB_PROM_0" data-points="W3sieCI6MjU2LjkyMTg3NSwieSI6MzAxLjU4NjYzNDU0Njc1MjN9LHsieCI6NDA0Ljc5Njg3NSwieSI6MzEwLjg3NX0seyJ4Ijo1MTUuNTkzNzUsInkiOjMxMC44NzV9LHsieCI6NjEwLjEzMDMzNTM2NTg1MzYsInkiOjI3MC41fV0=" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path><path d="M256.922,284.077L281.568,280.981C306.214,277.884,355.505,271.692,398.617,268.596C441.729,265.5,478.661,265.5,519.803,231.886C560.945,198.272,606.297,131.044,628.973,97.43L651.649,63.816" id="detailLR-L_BB_PH_0" class=" edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_BB_PH_0" data-points="W3sieCI6MjU2LjkyMTg3NSwieSI6Mjg0LjA3NjczMDkwNjQ5NTM2fSx7IngiOjQwNC43OTY4NzUsInkiOjI2NS41fSx7IngiOjUxNS41OTM3NSwieSI6MjY1LjV9LHsieCI6NjUzLjg4NTY0MTg5MTg5MTksInkiOjYwLjV9XQ==" data-look="classic" marker-end="url(#detailLR_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel" transform="translate(404.796875, 2060.875)"><g class="label" data-id="L_TRAEFIK_BOUNCER_0" transform="translate(-59.2421875, -11.25)"><foreignObject width="118.484375" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>https middleware</p></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_BOUNCER_CS_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_CS_SP_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1957.875)"><g class="label" data-id="L_TRAEFIK_AUTH_0" transform="translate(-64.53125, -11.25)"><foreignObject width="129.0625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>authentik-fwd@file</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1854.875)"><g class="label" data-id="L_TRAEFIK_ACME_0" transform="translate(-49.546875, -11.25)"><foreignObject width="99.09375" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>ACME DNS-01</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1812.375)"><g class="label" data-id="L_TRAEFIK_API_0" transform="translate(-45.53125, -11.25)"><foreignObject width="91.0625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>Swarm labels</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1769.875)"><g class="label" data-id="L_TRAEFIK_APPS_A_0" transform="translate(-45.53125, -11.25)"><foreignObject width="91.0625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>Swarm labels</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1727.375)"><g class="label" data-id="L_TRAEFIK_APPS_B_0" transform="translate(-45.53125, -11.25)"><foreignObject width="91.0625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>Swarm labels</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1684.875)"><g class="label" data-id="L_TRAEFIK_OPTIONAL_0" transform="translate(-45.53125, -11.25)"><foreignObject width="91.0625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>Swarm labels</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1642.375)"><g class="label" data-id="L_TRAEFIK_LANHOSTS_0" transform="translate(-84.796875, -11.25)"><foreignObject width="169.59375" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>file provider services.yml</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(404.796875, 1599.875)"><g class="label" data-id="L_TRAEFIK_PROM_0" transform="translate(-48.015625, -11.25)"><foreignObject width="96.03125" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>metrics :8082</p></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_AUTH_PG_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_API_PG_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(884.92208, 961.47189)"><g class="label" data-id="L_APPS_B_PG_0" transform="translate(-40, -11.25)"><foreignObject width="80" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>tasks.* DNS</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(911.4296875, 1100.25)"><g class="label" data-id="L_APPS_A_S3_0" transform="translate(-57.8359375, -11.25)"><foreignObject width="115.671875" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "><p>tasks.* DNS + S3</p></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_APPS_A_DATA_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_APPS_B_DATA_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_APPS_A_MEDIA_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_GRAF_PROM_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_NODE_PROM_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_BB_PROM_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_BB_PH_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel "></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default  " id="detailLR-flowchart-TRAEFIK-0" data-look="classic" transform="translate(164, 1769.875)"><rect class="basic label-container" style="" x="-130" y="-60" width="260" height="120"></rect><g class="label" style="" transform="translate(-100, -45)"><rect></rect><foreignObject width="200" height="90"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel "><p>Traefik v3.8.3<br>:80 :443 :25 :587 :993 :995 :1883 :8083 :8084 :8033<br>Swarm labels + file provider</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-BOUNCER-1" data-look="classic" transform="translate(671.59375, 2060.875)"><rect class="basic label-container" style="" x="-102.4609375" y="-37.5" width="204.921875" height="75"></rect><g class="label" style="" transform="translate(-72.4609375, -22.5)"><rect></rect><foreignObject width="144.921875" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>traefik-bouncer<br>forwardAuth on https</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-CS-2" data-look="classic" transform="translate(1125.265625, 2060.875)"><rect class="basic label-container" style="" x="-87.0078125" y="-37.5" width="174.015625" height="75"></rect><g class="label" style="" transform="translate(-57.0078125, -22.5)"><rect></rect><foreignObject width="114.015625" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>CrowdSec LAPI<br>traefik collection</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-SP-3" data-look="classic" transform="translate(1424.859375, 2060.875)"><rect class="basic label-container" style="" x="-91.59375" y="-37.5" width="183.1875" height="75"></rect><g class="label" style="" transform="translate(-61.59375, -22.5)"><rect></rect><foreignObject width="123.1875" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>socket-proxy<br>Docker socket RO</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-AUTH-4" data-look="classic" transform="translate(671.59375, 1957.875)"><rect class="basic label-container" style="" x="-111.28125" y="-37.5" width="222.5625" height="75"></rect><g class="label" style="" transform="translate(-81.28125, -22.5)"><rect></rect><foreignObject width="162.5625" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>Authentik server/worker<br>authentik.furyhawk.lol</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-ACME-5" data-look="classic" transform="translate(671.59375, 1854.875)"><rect class="basic label-container" style="" x="-111.59375" y="-37.5" width="223.1875" height="75"></rect><g class="label" style="" transform="translate(-81.59375, -22.5)"><rect></rect><foreignObject width="163.1875" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>Let's Encrypt ACME<br>DNS-01 via Namecheap</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-API-6" data-look="classic" transform="translate(671.59375, 1203.25)"><rect class="basic label-container" style="" x="-83.4609375" y="-37.5" width="166.921875" height="75"></rect><g class="label" style="" transform="translate(-53.4609375, -22.5)"><rect></rect><foreignObject width="106.921875" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>api_server<br>api.furyhawk.lol</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-PG-7" data-look="classic" transform="translate(1125.265625, 1155.625)"><rect class="basic label-container" style="" x="-115.59375" y="-37.5" width="231.1875" height="75"></rect><g class="label" style="" transform="translate(-85.59375, -22.5)"><rect></rect><foreignObject width="171.1875" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>postgres_db<br>tasks.postgres_db :5432</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-S3-8" data-look="classic" transform="translate(1125.265625, 1052.625)"><rect class="basic label-container" style="" x="-93.65625" y="-37.5" width="187.3125" height="75"></rect><g class="label" style="" transform="translate(-63.65625, -22.5)"><rect></rect><foreignObject width="127.3125" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>RustFS S3<br>s3 / storage / drive</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-OSRM-9" data-look="classic" transform="translate(1125.265625, 1258.625)"><rect class="basic label-container" style="" x="-90.5859375" y="-37.5" width="181.171875" height="75"></rect><g class="label" style="" transform="translate(-60.5859375, -22.5)"><rect></rect><foreignObject width="121.171875" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>osrm-backend<br>osrm.furyhawk.lol</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-OPS-10" data-look="classic" transform="translate(1125.265625, 1361.625)"><rect class="basic label-container" style="" x="-98.4375" y="-37.5" width="196.875" height="75"></rect><g class="label" style="" transform="translate(-68.4375, -22.5)"><rect></rect><foreignObject width="136.875" height="45"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>Dozzle log · whoami<br>gantry dashboard</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-APPS_A-11" data-look="classic" transform="translate(671.59375, 869.75)"><rect class="basic label-container" style="" x="-130" y="-71.25" width="260" height="142.5"></rect><g class="label" style="" transform="translate(-100, -56.25)"><rect></rect><foreignObject width="200" height="112.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel "><p>apps<br>media · bin/paste · note/n · cheat · mesh<br>fin · bai · stock · adminer/dbadmin · site</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-APPS_B-12" data-look="classic" transform="translate(671.59375, 676.75)"><rect class="basic label-container" style="" x="-130" y="-93.75" width="260" height="187.5"></rect><g class="label" style="" transform="translate(-100, -78.75)"><rect></rect><foreignObject width="200" height="157.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel "><p>stateful stacks<br>nextcloud · docmost · openwebui · searxng<br>emqx · wekan · weknora · affine · nodepad · cinder<br>forgejo · homeassistant · secondary</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-OPTIONAL-13" data-look="classic" transform="translate(671.59375, 472.5)"><rect class="basic label-container" style="" x="-130" y="-82.5" width="260" height="165"></rect><g class="label" style="" transform="translate(-100, -67.5)"><rect></rect><foreignObject width="200" height="135"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel "><p>optional stack files<br>librechat · mailserver · seafile · outline<br>ghost · gitea · semaphore · esphome<br>adguardhome · thelounge</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-PROM-14" data-look="classic" transform="translate(671.59375, 244.25)"><rect class="basic label-container" style="" x="-93.9375" y="-26.25" width="187.875" height="52.5"></rect><g class="label" style="" transform="translate(-63.9375, -11.25)"><rect></rect><foreignObject width="127.875" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>Prometheus :9090</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-GRAF-15" data-look="classic" transform="translate(164, 134.75)"><rect class="basic label-container" style="" x="-57.03125" y="-26.25" width="114.0625" height="52.5"></rect><g class="label" style="" transform="translate(-27.03125, -11.25)"><rect></rect><foreignObject width="54.0625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>Grafana</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-NODE-16" data-look="classic" transform="translate(164, 215.25)"><rect class="basic label-container" style="" x="-79.5390625" y="-26.25" width="159.078125" height="52.5"></rect><g class="label" style="" transform="translate(-49.5390625, -11.25)"><rect></rect><foreignObject width="99.078125" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>node-exporter</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-BB-17" data-look="classic" transform="translate(164, 295.75)"><rect class="basic label-container" style="" x="-92.921875" y="-26.25" width="185.84375" height="52.5"></rect><g class="label" style="" transform="translate(-62.921875, -11.25)"><rect></rect><foreignObject width="125.84375" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>blackbox-exporter</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-LANHOSTS-18" data-look="classic" transform="translate(671.59375, 1495.875)"><rect class="basic label-container" style="" x="-130" y="-48.75" width="260" height="97.5"></rect><g class="label" style="" transform="translate(-100, -33.75)"><rect></rect><foreignObject width="200" height="67.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel "><p>LAN hosts outside Swarm<br>Proxmox · Home Assistant · Xiaozhi · RAG/AI</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-PH-19" data-look="classic" transform="translate(671.59375, 34.25)"><rect class="basic label-container" style="" x="-109.8125" y="-26.25" width="219.625" height="52.5"></rect><g class="label" style="" transform="translate(-79.8125, -11.25)"><rect></rect><foreignObject width="159.625" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>Pi-hole DNS .155 / .240</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-DATA-20" data-look="classic" transform="translate(1125.265625, 823)"><rect class="basic label-container" style="" x="-130" y="-60" width="260" height="120"></rect><g class="label" style="" transform="translate(-100, -45)"><rect></rect><foreignObject width="200" height="90"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel "><p>CephFS /mnt/data<br>configs · DB data · acme.json · prometheus · grafana</p></span></div></foreignObject></g></g><g class="node default  " id="detailLR-flowchart-MEDIA-21" data-look="classic" transform="translate(1125.265625, 679.375)"><rect class="basic label-container" style="" x="-83.4375" y="-26.25" width="166.875" height="52.5"></rect><g class="label" style="" transform="translate(-53.4375, -11.25)"><rect></rect><foreignObject width="106.875" height="22.5"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel "><p>CIFS /var/media</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="detailLR-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><defs><filter id="detailLR-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><linearGradient id="detailLR-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#6366f1" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(183.1578947368, 60%, 86.2745098039%)" stop-opacity="1"></stop></linearGradient></svg>
+        </div>
+        <div class="viewer-controls" role="group" aria-label="Diagram zoom controls">
+          <button type="button" data-action="zoom-out" aria-label="Zoom out">−</button>
+          <button type="button" data-action="zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" data-action="fit-width">Fit width</button>
+          <button type="button" data-action="fit-all">Fit all</button>
+        </div>
+        <div class="viewer-hint">Drag to pan · Ctrl/⌘ + scroll to zoom</div>
+      </div>
+      <noscript><p class="noscript-note">Enable JavaScript to pan and zoom the service map. The complete end-to-end Mermaid topology is also available in <a href="architecture.md">architecture.md</a>.</p></noscript>
+      <p class="viewer-caption">Apps reach shared data via <code>tasks.&lt;service&gt;</code> DNS over overlay networks; Traefik metrics are on <code>:8082</code>; the end-to-end topology including Proxmox, DNS, and dev is in <a href="architecture.md">architecture.md</a>.</p>
+      <details class="source-details">
+        <summary>Mermaid source for this service map</summary>
+        <pre><code>flowchart LR
+    subgraph EDGE[&quot;Edge and security - prod-01 .250&quot;]
+        TRAEFIK[&quot;Traefik v3.8.3&lt;br/&gt;:80 :443 :25 :587 :993 :995 :1883 :8083 :8084 :8033&lt;br/&gt;Swarm labels + file provider&quot;]
+        BOUNCER[&quot;traefik-bouncer&lt;br/&gt;forwardAuth on https&quot;]
+        CS[&quot;CrowdSec LAPI&lt;br/&gt;traefik collection&quot;]
+        SP[&quot;socket-proxy&lt;br/&gt;Docker socket RO&quot;]
+        AUTH[&quot;Authentik server/worker&lt;br/&gt;authentik.furyhawk.lol&quot;]
+        ACME[&quot;Let&#x27;s Encrypt ACME&lt;br/&gt;DNS-01 via Namecheap&quot;]
+    end
+
+    subgraph CORE[&quot;Shared core&quot;]
+        API[&quot;api_server&lt;br/&gt;api.furyhawk.lol&quot;]
+        PG[&quot;postgres_db&lt;br/&gt;tasks.postgres_db :5432&quot;]
+        S3[&quot;RustFS S3&lt;br/&gt;s3 / storage / drive&quot;]
+        OSRM[&quot;osrm-backend&lt;br/&gt;osrm.furyhawk.lol&quot;]
+        OPS[&quot;Dozzle log · whoami&lt;br/&gt;gantry dashboard&quot;]
+    end
+
+    subgraph APPS[&quot;Application stacks&quot;]
+        APPS_A[&quot;apps&lt;br/&gt;media · bin/paste · note/n · cheat · mesh&lt;br/&gt;fin · bai · stock · adminer/dbadmin · site&quot;]
+        APPS_B[&quot;stateful stacks&lt;br/&gt;nextcloud · docmost · openwebui · searxng&lt;br/&gt;emqx · wekan · weknora · affine · nodepad · cinder&lt;br/&gt;forgejo · homeassistant · secondary&quot;]
+        OPTIONAL[&quot;optional stack files&lt;br/&gt;librechat · mailserver · seafile · outline&lt;br/&gt;ghost · gitea · semaphore · esphome&lt;br/&gt;adguardhome · thelounge&quot;]
+    end
+
+    subgraph MON[&quot;Monitoring&quot;]
+        PROM[&quot;Prometheus :9090&quot;]
+        GRAF[&quot;Grafana&quot;]
+        NODE[&quot;node-exporter&quot;]
+        BB[&quot;blackbox-exporter&quot;]
+    end
+
+    LANHOSTS[&quot;LAN hosts outside Swarm&lt;br/&gt;Proxmox · Home Assistant · Xiaozhi · RAG/AI&quot;]
+    PH[&quot;Pi-hole DNS .155 / .240&quot;]
+    DATA[&quot;CephFS /mnt/data&lt;br/&gt;configs · DB data · acme.json · prometheus · grafana&quot;]
+    MEDIA[&quot;CIFS /var/media&quot;]
+
+    TRAEFIK --&gt;|&quot;https middleware&quot;| BOUNCER --&gt; CS --&gt; SP
+    TRAEFIK --&gt;|&quot;authentik-fwd@file&quot;| AUTH
+    TRAEFIK --&gt;|&quot;ACME DNS-01&quot;| ACME
+    TRAEFIK --&gt;|&quot;Swarm labels&quot;| API
+    TRAEFIK --&gt;|&quot;Swarm labels&quot;| APPS_A
+    TRAEFIK --&gt;|&quot;Swarm labels&quot;| APPS_B
+    TRAEFIK --&gt;|&quot;Swarm labels&quot;| OPTIONAL
+    TRAEFIK --&gt;|&quot;file provider services.yml&quot;| LANHOSTS
+    TRAEFIK --&gt;|&quot;metrics :8082&quot;| PROM
+    AUTH --&gt; PG
+    API --&gt; PG
+    APPS_B --&gt;|&quot;tasks.* DNS&quot;| PG
+    APPS_A --&gt;|&quot;tasks.* DNS + S3&quot;| S3
+    APPS_A --&gt; DATA
+    APPS_B --&gt; DATA
+    APPS_A --&gt; MEDIA
+    GRAF --&gt; PROM
+    NODE --&gt; PROM
+    BB --&gt; PROM
+    BB -.-&gt; PH</code></pre>
+      </details>
+    </div>
+  </section>
+
+  <section class="section" id="stacks">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="section-num">04</span>
+        <h2>Production stacks</h2>
+        <p>All exposed hostnames are <code>&lt;name&gt;.furyhawk.lol</code>. Deploy in order with <code>make deploy-all ENV=prod</code>.</p>
+      </header>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Stack</th><th>Hostnames</th><th>What runs</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>core</td><td><code>dashboard</code></td><td>Traefik edge, swarm-cronjob, gantry</td></tr>
+            <tr><td>crowdsec</td><td>internal only</td><td>CrowdSec LAPI, socket-proxy, Traefik bouncer</td></tr>
+            <tr><td>services</td><td><code>api</code>, <code>log</code>, <code>s3</code>, <code>storage</code>, <code>drive</code>, <code>osrm</code>, <code>whoami</code></td><td>API + Postgres, RustFS S3, OSRM, Dozzle, whoami</td></tr>
+            <tr><td>authentik</td><td><code>authentik</code></td><td>SSO server/worker, Redis</td></tr>
+            <tr><td>apps</td><td><code>media</code>, <code>bin</code>, <code>paste</code>, <code>note</code>, <code>n</code>, <code>cheat</code>, <code>mesh</code>, <code>fin</code>, <code>bai</code>, <code>stock</code>, <code>adminer</code>, <code>dbadmin</code>, apex, <code>www</code>, <code>info</code>, <code>124c41</code>, <code>blog</code>, <code>resume</code></td><td>Jellyfin, PrivateBin, Heynote, CheatSheets, Meshtastic, Streamlit, stockbot, Adminer, site</td></tr>
+            <tr><td>nextcloud</td><td><code>cloud</code></td><td>Nextcloud + Postgres + Redis + cron</td></tr>
+            <tr><td>docmost</td><td><code>doc</code></td><td>Docmost wiki + Redis</td></tr>
+            <tr><td>emqx</td><td><code>mqtt</code>, <code>broker</code>, <code>mqttx</code></td><td>MQTT broker + MQTTX web</td></tr>
+            <tr><td>forgejo</td><td><code>forge</code></td><td>Git forge</td></tr>
+            <tr><td>homeassistant</td><td><code>ha</code></td><td>Home Assistant</td></tr>
+            <tr><td>monitoring</td><td><code>prometheus</code>, <code>grafana</code></td><td>Prometheus, Grafana, node-exporter, blackbox-exporter, socket-proxy</td></tr>
+            <tr><td>nodepad</td><td><code>pad</code></td><td>Locally built Next.js notepad (<code>nodepad:latest</code>)</td></tr>
+            <tr><td>openwebui</td><td><code>bot</code></td><td>Open WebUI + Ollama + ChromaDB</td></tr>
+            <tr><td>portainer</td><td><code>port</code>, <code>portainer</code></td><td>Portainer CE + agents</td></tr>
+            <tr><td>searxng</td><td><code>search</code></td><td>SearXNG + Valkey</td></tr>
+            <tr><td>secondary</td><td><code>home</code>, <code>cook</code>, <code>speed</code>, <code>linx</code>, <code>terminal</code>, <code>whisper</code></td><td>Glance, CyberChef, LibreSpeed, Linx, Wetty, Whisper</td></tr>
+            <tr><td>wekan</td><td><code>board</code></td><td>WeKan + FerretDB</td></tr>
+            <tr><td>cinder</td><td><code>cinder</code></td><td>Cinder app</td></tr>
+            <tr><td>weknora</td><td><code>kb</code></td><td>Knowledge base + Docreader + Postgres/ParadeDB + Redis</td></tr>
+            <tr><td>affine</td><td><code>affine</code></td><td>AFFiNE workspace + pgvector/Postgres + Redis</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="table-note"><code>weknora</code> and <code>affine</code> are prepared for deployment; all other stacks are live. Optional stack files also exist for:</p>
+      <div class="chips-row">
+        <span class="chip">librechat · chat</span>
+        <span class="chip">mailserver · webmail</span>
+        <span class="chip">seafile</span>
+        <span class="chip">outline</span>
+        <span class="chip">ghost</span>
+        <span class="chip">gitea · git</span>
+        <span class="chip">semaphore</span>
+        <span class="chip">esphome</span>
+        <span class="chip">adguardhome · guard</span>
+        <span class="chip">thelounge · irc</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="infrastructure">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="section-num">05</span>
+        <h2>Infrastructure &amp; storage</h2>
+        <p>Proxmox cluster <code>norfolk</code> hosts the unprivileged LXCs; Ceph provides rootfs and shared state, and a CIFS share provides media.</p>
+      </header>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Host / node</th><th>Address</th><th>Role</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>dc00</td><td><code>192.168.50.210</code></td><td>Proxmox node; runs <code>cloudy-prod-01</code> (LXC 250) and <code>cloudy-prod-02</code> (LXC 251)</td></tr>
+            <tr><td>dc09</td><td><code>192.168.50.209</code></td><td>Proxmox node; cluster quorum and Ceph</td></tr>
+            <tr><td>dc10</td><td><code>192.168.50.211</code> · <code>dc10.lan</code></td><td>Proxmox node; runs <code>cloudy-dev-01</code> (LXC 241), <code>pihole</code> (LXC 240), and the stopped legacy LXC 906</td></tr>
+            <tr><td>cloudy-prod-01</td><td><code>.250</code> + <code>.220</code> alias</td><td>Swarm manager/leader; 4c/16G; labels <code>data=true</code> and <code>traefik-public.traefik-public-certificates=true</code></td></tr>
+            <tr><td>cloudy-prod-02</td><td><code>.251</code></td><td>Swarm worker; 4c/8G</td></tr>
+            <tr><td>cloudy-dev-01</td><td><code>.241</code></td><td>Dev Swarm manager; 4c/12G; core stack only</td></tr>
+            <tr><td>pi.local</td><td><code>.155</code></td><td>Primary Pi-hole v6 resolver; standalone, not in Swarm</td></tr>
+            <tr><td>pihole (LXC 240)</td><td><code>.240</code></td><td>Secondary Pi-hole resolver with matching split-horizon rules</td></tr>
+            <tr><td>OPNsense</td><td><code>.1</code></td><td>LAN gateway, DNAT, and DHCP</td></tr>
+            <tr><td>legacy LXC 906</td><td>old <code>.220</code></td><td>Stopped with <code>onboot=0</code>; kept untouched for rollback</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="chips-row">
+        <span class="chip">ceph_pool · RBD rootfs</span>
+        <span class="chip">cephfs · /mnt/data</span>
+        <span class="chip">CIFS media · /var/media</span>
+        <span class="chip">3 Ceph MONs · 5 OSDs</span>
+        <span class="chip">boot waits for CephFS/CIFS mounts</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="rules">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="section-num">06</span>
+        <h2>Design rules &amp; gotchas</h2>
+        <p>Operational constraints that shape the configuration and are easy to trip over.</p>
+      </header>
+      <div class="rules-grid">
+        <article class="rule">
+          <h3>Use <code>tasks.&lt;service&gt;</code> DNS</h3>
+          <p>Swarm VIP/IPVS fails inside unprivileged Proxmox LXCs (<code>operation not permitted</code>). Container-to-container connections must use <code>tasks.&lt;service&gt;</code> names on a shared overlay network, never single-label service names.</p>
+        </article>
+        <article class="rule">
+          <h3>No DNS search domain on LXCs</h3>
+          <p>Public <code>*.furyhawk.lol</code> wildcard DNS hijacks single-label lookups when a search domain is set. Remove it with <code>pct set &lt;vmid&gt; --delete searchdomain</code>.</p>
+        </article>
+        <article class="rule">
+          <h3>Keep the routing boundary</h3>
+          <p>Swarm-hosted apps are exposed with <code>traefik.*</code> labels in their stack file. Only LAN hosts outside Swarm belong in <code>swarm/traefik/services.yml</code>; the dev edge uses an empty file.</p>
+        </article>
+        <article class="rule">
+          <h3>Serialize ACME issuance</h3>
+          <p>Namecheap DNS-01 rewrites the whole host list per challenge. Avoid parallel certificate requests and rate-limit risk; the dev edge deliberately requests no prod certs.</p>
+        </article>
+        <article class="rule">
+          <h3>Secrets stay out of git</h3>
+          <p>Real env files, certificates, <code>acme.json</code>, and keys are gitignored with mode <code>0600</code>. Examples use placeholders only; CI runs secret scanning and gitleaks.</p>
+        </article>
+        <article class="rule">
+          <h3>Follow stack conventions</h3>
+          <p>Active stacks define <code>x-swarm-update</code> update/rollback policy, avoid <code>container_name</code>, pin images where practical, and use required interpolation like <code>${VAR:?message}</code> for secrets.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="operations">
+    <div class="wrap">
+      <header class="section-head">
+        <span class="section-num">07</span>
+        <h2>Operations</h2>
+        <p>Deploys, validation, and backups run from the workstation over SSH through the <code>makefile</code>; the same checks run in GitHub Actions.</p>
+      </header>
+      <div class="ops-grid">
+        <article class="op-card">
+          <h3>Deploy &amp; maintain</h3>
+          <p>Targets validate <code>docker stack config</code> first. Set <code>SWARM_HOST</code> (or <code>DOCKER_CONTEXT</code>) to run remotely.</p>
+          <pre><code>make deploy-core ENV=prod SWARM_HOST=root@192.168.50.250
+make deploy-all ENV=prod SWARM_HOST=root@192.168.50.250
+make deploy-stack STACK=apps ENV=prod SWARM_HOST=root@192.168.50.250
+make update-stack STACK=apps ENV=prod SWARM_HOST=root@192.168.50.250
+make status SWARM_HOST=root@192.168.50.250
+make logs STACK=core SERVICE=traefik SINCE=10m SWARM_HOST=root@192.168.50.250</code></pre>
+        </article>
+        <article class="op-card">
+          <h3>Validate locally</h3>
+          <p>No Docker CLI or SSH required for repository checks; CI runs the same gates plus Helm and Ansible syntax checks.</p>
+          <pre><code>make check       # yaml · ruff · shellcheck · Traefik · env · stacks · secrets
+make preflight   # advisory audit: legacy IPs, env permissions, stale hosts</code></pre>
+          <ul>
+            <li><code>scripts/check/validate-traefik-config.py</code></li>
+            <li><code>scripts/check/check-env-contract.py</code></li>
+            <li><code>scripts/check/check-swarm-conventions.py</code></li>
+            <li><code>scripts/check/check-secrets.sh</code></li>
+          </ul>
+        </article>
+        <article class="op-card">
+          <h3>Backup &amp; restore</h3>
+          <p>Archives config paths, <code>acme.json</code>, and Swarm env with a sha256 checksum.</p>
+          <pre><code>./scripts/backup.sh --dry-run
+./scripts/restore.sh &lt;archive&gt; --verify
+./scripts/restore.sh &lt;archive&gt; --restore</code></pre>
+          <p style="margin-top:.75rem">For large application trees, use CephFS snapshots or explicit <code>--path</code> arguments and logical database dumps.</p>
+        </article>
+      </div>
+      <div class="repo-map">
+        <div class="repo-item"><code>swarm/</code><span>Swarm stacks + Traefik file config</span></div>
+        <div class="repo-item"><code>swarm/env/</code><span>common / dev / prod env contract</span></div>
+        <div class="repo-item"><code>ansible/</code><span>Proxmox LXC bootstrap + Pi-hole</span></div>
+        <div class="repo-item"><code>scripts/</code><span>Provisioning, backup/restore, checks</span></div>
+        <div class="repo-item"><code>docs/</code><span>Architecture docs + this page</span></div>
+        <div class="repo-item"><code>cluster/</code><span>Historical Kubernetes/Helm</span></div>
+        <div class="repo-item"><code>webhook/</code><span>Flask webhook + pytest</span></div>
+        <div class="repo-item"><code>src/</code><span>Streamlit app</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <p><strong>cloudy</strong> — home server infrastructure. Presentation companion to <a href="architecture.md">docs/architecture.md</a>.</p>
+    <p class="footer-links">
+      <a href="../README.md">README</a>
+      <a href="../.github/skills/cloudy-swarm/SKILL.md">Swarm runbook</a>
+      <a href="../swarm/traefik/services.yml">Traefik routes</a>
+      <a href="https://github.com/furyhawk/cloudy">GitHub</a>
+    </p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  const root = document.documentElement;
+  const toggle = document.getElementById('themeToggle');
+  const icon = document.getElementById('themeIcon');
+  const label = document.getElementById('themeLabel');
+
+  function applyTheme(theme, persist) {
+    root.dataset.theme = theme;
+    const dark = theme === 'dark';
+    icon.textContent = dark ? '☀' : '☾';
+    label.textContent = dark ? 'Light' : 'Dark';
+    toggle.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+    if (persist) {
+      try { localStorage.setItem('cloudy-theme', theme); } catch (_) {}
+    }
+  }
+
+  let saved = null;
+  try { saved = localStorage.getItem('cloudy-theme'); } catch (_) {}
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  applyTheme(saved || (prefersDark ? 'dark' : 'light'), false);
+  toggle.addEventListener('click', function () {
+    applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
+  });
+
+  const viewer = document.getElementById('diagramViewer');
+  const stage = document.getElementById('diagramStage');
+  if (!viewer || !stage) return;
+  const svg = stage.querySelector('svg');
+  if (!svg) return;
+
+  const vb = svg.viewBox && svg.viewBox.baseVal;
+  const W = (vb && vb.width) || 1500;
+  const H = (vb && vb.height) || 2000;
+  svg.setAttribute('width', W);
+  svg.setAttribute('height', H);
+
+  const MIN = 0.15;
+  const MAX = 3;
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let mode = 'width';
+  let dragging = false;
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let startTx = 0;
+  let startTy = 0;
+
+  function apply() {
+    stage.style.transform = 'translate(' + tx + 'px, ' + ty + 'px) scale(' + scale + ')';
+  }
+
+  function clamp(value) {
+    return Math.min(MAX, Math.max(MIN, value));
+  }
+
+  function fitWidth() {
+    const vw = viewer.clientWidth;
+    scale = clamp((vw - 32) / W);
+    tx = (vw - W * scale) / 2;
+    ty = 12;
+    mode = 'width';
+    apply();
+  }
+
+  function fitAll() {
+    const vw = viewer.clientWidth;
+    const vh = viewer.clientHeight;
+    scale = clamp(Math.min((vw - 32) / W, (vh - 32) / H));
+    tx = (vw - W * scale) / 2;
+    ty = (vh - H * scale) / 2;
+    mode = 'all';
+    apply();
+  }
+
+  function zoomAt(factor, cx, cy) {
+    const next = clamp(scale * factor);
+    if (next === scale) return;
+    const k = next / scale;
+    tx = cx - (cx - tx) * k;
+    ty = cy - (cy - ty) * k;
+    scale = next;
+    mode = 'free';
+    apply();
+  }
+
+  viewer.addEventListener('pointerdown', function (event) {
+    if (event.target.closest('.viewer-controls')) return;
+    dragging = true;
+    pointerId = event.pointerId;
+    viewer.setPointerCapture(pointerId);
+    startX = event.clientX;
+    startY = event.clientY;
+    startTx = tx;
+    startTy = ty;
+    viewer.classList.add('grabbing');
+  });
+
+  viewer.addEventListener('pointermove', function (event) {
+    if (!dragging) return;
+    tx = startTx + (event.clientX - startX);
+    ty = startTy + (event.clientY - startY);
+    mode = 'free';
+    apply();
+  });
+
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    if (pointerId !== null && viewer.hasPointerCapture(pointerId)) {
+      viewer.releasePointerCapture(pointerId);
+    }
+    pointerId = null;
+    viewer.classList.remove('grabbing');
+  }
+
+  viewer.addEventListener('pointerup', endDrag);
+  viewer.addEventListener('pointercancel', endDrag);
+
+  viewer.addEventListener('wheel', function (event) {
+    if (!(event.ctrlKey || event.metaKey)) return;
+    event.preventDefault();
+    const rect = viewer.getBoundingClientRect();
+    zoomAt(event.deltaY < 0 ? 1.12 : 1 / 1.12, event.clientX - rect.left, event.clientY - rect.top);
+  }, { passive: false });
+
+  viewer.addEventListener('keydown', function (event) {
+    if (event.key === '+' || event.key === '=') {
+      zoomAt(1.2, viewer.clientWidth / 2, viewer.clientHeight / 2);
+    } else if (event.key === '-') {
+      zoomAt(1 / 1.2, viewer.clientWidth / 2, viewer.clientHeight / 2);
+    } else if (event.key === '0') {
+      fitAll();
+    } else {
+      return;
+    }
+    event.preventDefault();
+  });
+
+  viewer.querySelectorAll('.viewer-controls button').forEach(function (button) {
+    button.addEventListener('click', function () {
+      const action = button.dataset.action;
+      if (action === 'zoom-in') zoomAt(1.25, viewer.clientWidth / 2, viewer.clientHeight / 2);
+      else if (action === 'zoom-out') zoomAt(0.8, viewer.clientWidth / 2, viewer.clientHeight / 2);
+      else if (action === 'fit-width') fitWidth();
+      else if (action === 'fit-all') fitAll();
+    });
+  });
+
+  window.addEventListener('resize', function () {
+    if (mode === 'width') fitWidth();
+    else if (mode === 'all') fitAll();
+  });
+
+  fitWidth();
+})();
+</script>
+</body>
+</html>
