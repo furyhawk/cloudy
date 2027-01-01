@@ -1,0 +1,393 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
+# any-sync daemons keep their state on /mnt/data and publish their p2p ports in
+# host mode, so they are all pinned to the data node (cloudy-prod-01).
+x-anysync-daemon: &anysync-daemon
+  restart: unless-stopped
+  deploy:
+    <<: *swarm-update
+    placement:
+      constraints:
+        - node.labels.data == true
+    resources:
+      limits:
+        memory: "${ANY_SYNC_DAEMONS_MEMORY_LIMIT:-500M}"
+
+networks:
+  net:
+    driver: overlay
+    attachable: true
+  traefik-public:
+    external: true
+
+services:
+  mongo-1:
+    image: "mongo:${MONGO_VERSION:?MONGO_VERSION is required}"
+    hostname: mongo-1
+    restart: unless-stopped
+    command:
+      - --replSet
+      - "${MONGO_REPLICA_SET:?MONGO_REPLICA_SET is required}"
+      - --port
+      - "${MONGO_1_PORT:?MONGO_1_PORT is required}"
+    environment:
+      MONGO_PORT: "${MONGO_1_PORT:?MONGO_1_PORT is required}"
+      MONGO_RS: "${MONGO_REPLICA_SET:?MONGO_REPLICA_SET is required}"
+    volumes:
+      - /mnt/data/any_storage/mongo-1:/data/db
+    healthcheck:
+      # Single-node replica set: initiate once, then report status.ok. Swarm
+      # ignores depends_on, so coordinator/consensusnode retry until this passes.
+      test:
+        - CMD-SHELL
+        - >-
+          test $$(mongosh --port $$MONGO_PORT --quiet --eval
+          "try {rs.initiate({_id:'$$MONGO_RS',members:[{_id:0,host:'tasks.any_mongo-1:$$MONGO_PORT'}]})} catch(e) {rs.status().ok}")
+          -eq 1
+      interval: 10s
+      timeout: 30s
+      retries: 10
+      start_period: 30s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  redis:
+    image: "redis/redis-stack-server:${REDIS_VERSION:?REDIS_VERSION is required}"
+    hostname: redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --port
+      - "${REDIS_PORT:?REDIS_PORT is required}"
+      - --dir
+      - /data/
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - "${REDIS_MAXMEMORY:-256mb}"
+      - --maxmemory-policy
+      - noeviction
+      - --protected-mode
+      - "no"
+      - --loadmodule
+      - /opt/redis-stack/lib/redisbloom.so
+    environment:
+      REDIS_PORT: "${REDIS_PORT:?REDIS_PORT is required}"
+    volumes:
+      - /mnt/data/any_storage/redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p $$REDIS_PORT ping | grep -q PONG"]
+      interval: 10s
+      timeout: 30s
+      retries: 3
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  garage:
+    image: "dxflrs/garage:${GARAGE_VERSION:?GARAGE_VERSION is required}"
+    hostname: garage
+    restart: unless-stopped
+    command: ["/garage", "server", "--single-node", "--default-bucket", "--default-access-key"]
+    environment:
+      GARAGE_RPC_SECRET: "${GARAGE_RPC_SECRET:?GARAGE_RPC_SECRET is required}"
+      GARAGE_DEFAULT_ACCESS_KEY: "${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID is required}"
+      GARAGE_DEFAULT_SECRET_KEY: "${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY is required}"
+      GARAGE_DEFAULT_BUCKET: "${S3_BUCKET:?S3_BUCKET is required}"
+    volumes:
+      - /mnt/data/any_config/garage/garage.toml:/etc/garage.toml:ro
+      - /mnt/data/any_storage/garage:/var/lib/garage
+    healthcheck:
+      test: ["CMD", "/garage", "status"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  any-sync-coordinator:
+    <<: *anysync-daemon
+    image: "ghcr.io/anyproto/any-sync-coordinator:${ANY_SYNC_COORDINATOR_VERSION:?ANY_SYNC_COORDINATOR_VERSION is required}"
+    hostname: any-sync-coordinator
+    # Swarm cannot run the upstream one-shot any-sync-coordinator_bootstrap
+    # service: apply the network config once on start (marker on the persistent
+    # networkStore), then exec the coordinator.
+    command:
+      - /bin/bash
+      - -c
+      - |
+        if [ ! -f /networkStore/.network-conf-applied ]; then
+          /bin/any-sync-confapply -c /etc/any-sync-coordinator/config.yml -n /etc/any-sync-coordinator/network.yml -e || exit 1
+          touch /networkStore/.network-conf-applied
+        fi
+        exec /bin/any-sync-coordinator -c /etc/any-sync-coordinator/config.yml
+    ports:
+      - target: ${ANY_SYNC_COORDINATOR_PORT:?ANY_SYNC_COORDINATOR_PORT is required}
+        published: ${ANY_SYNC_COORDINATOR_PORT:?ANY_SYNC_COORDINATOR_PORT is required}
+        protocol: tcp
+        mode: host
+      - target: ${ANY_SYNC_COORDINATOR_QUIC_PORT:?ANY_SYNC_COORDINATOR_QUIC_PORT is required}
+        published: ${ANY_SYNC_COORDINATOR_QUIC_PORT:?ANY_SYNC_COORDINATOR_QUIC_PORT is required}
+        protocol: udp
+        mode: host
+    volumes:
+      - /mnt/data/any_config/etc/any-sync-coordinator:/etc/any-sync-coordinator:ro
+      - /mnt/data/any_storage/networkStore/any-sync-coordinator:/networkStore
+    networks:
+      - net
+
+  any-sync-filenode:
+    <<: *anysync-daemon
+    image: "ghcr.io/anyproto/any-sync-filenode:${ANY_SYNC_FILENODE_VERSION:?ANY_SYNC_FILENODE_VERSION is required}"
+    hostname: any-sync-filenode
+    ports:
+      - target: ${ANY_SYNC_FILENODE_PORT:?ANY_SYNC_FILENODE_PORT is required}
+        published: ${ANY_SYNC_FILENODE_PORT:?ANY_SYNC_FILENODE_PORT is required}
+        protocol: tcp
+        mode: host
+      - target: ${ANY_SYNC_FILENODE_QUIC_PORT:?ANY_SYNC_FILENODE_QUIC_PORT is required}
+        published: ${ANY_SYNC_FILENODE_QUIC_PORT:?ANY_SYNC_FILENODE_QUIC_PORT is required}
+        protocol: udp
+        mode: host
+    volumes:
+      - /mnt/data/any_config/etc/any-sync-filenode:/etc/any-sync-filenode:ro
+      - /mnt/data/any_config/etc/.aws:/root/.aws:ro
+      - /mnt/data/any_storage/networkStore/any-sync-filenode:/networkStore
+    networks:
+      - net
+
+  any-sync-node-1:
+    <<: *anysync-daemon
+    image: "ghcr.io/anyproto/any-sync-node:${ANY_SYNC_NODE_VERSION:?ANY_SYNC_NODE_VERSION is required}"
+    hostname: any-sync-node-1
+    ports:
+      - target: ${ANY_SYNC_NODE_1_PORT:?ANY_SYNC_NODE_1_PORT is required}
+        published: ${ANY_SYNC_NODE_1_PORT:?ANY_SYNC_NODE_1_PORT is required}
+        protocol: tcp
+        mode: host
+      - target: ${ANY_SYNC_NODE_1_QUIC_PORT:?ANY_SYNC_NODE_1_QUIC_PORT is required}
+        published: ${ANY_SYNC_NODE_1_QUIC_PORT:?ANY_SYNC_NODE_1_QUIC_PORT is required}
+        protocol: udp
+        mode: host
+    volumes:
+      - /mnt/data/any_config/etc/any-sync-node-1:/etc/any-sync-node:ro
+      - /mnt/data/any_config/etc/.aws:/root/.aws:ro
+      - /mnt/data/any_storage/any-sync-node-1:/storage
+      - /mnt/data/any_storage/anyStorage/any-sync-node-1:/anyStorage
+      - /mnt/data/any_storage/networkStore/any-sync-node-1:/networkStore
+    networks:
+      - net
+
+  any-sync-node-2:
+    <<: *anysync-daemon
+    image: "ghcr.io/anyproto/any-sync-node:${ANY_SYNC_NODE_VERSION:?ANY_SYNC_NODE_VERSION is required}"
+    hostname: any-sync-node-2
+    ports:
+      - target: ${ANY_SYNC_NODE_2_PORT:?ANY_SYNC_NODE_2_PORT is required}
+        published: ${ANY_SYNC_NODE_2_PORT:?ANY_SYNC_NODE_2_PORT is required}
+        protocol: tcp
+        mode: host
+      - target: ${ANY_SYNC_NODE_2_QUIC_PORT:?ANY_SYNC_NODE_2_QUIC_PORT is required}
+        published: ${ANY_SYNC_NODE_2_QUIC_PORT:?ANY_SYNC_NODE_2_QUIC_PORT is required}
+        protocol: udp
+        mode: host
+    volumes:
+      - /mnt/data/any_config/etc/any-sync-node-2:/etc/any-sync-node:ro
+      - /mnt/data/any_config/etc/.aws:/root/.aws:ro
+      - /mnt/data/any_storage/any-sync-node-2:/storage
+      - /mnt/data/any_storage/anyStorage/any-sync-node-2:/anyStorage
+      - /mnt/data/any_storage/networkStore/any-sync-node-2:/networkStore
+    networks:
+      - net
+
+  any-sync-node-3:
+    <<: *anysync-daemon
+    image: "ghcr.io/anyproto/any-sync-node:${ANY_SYNC_NODE_VERSION:?ANY_SYNC_NODE_VERSION is required}"
+    hostname: any-sync-node-3
+    ports:
+      - target: ${ANY_SYNC_NODE_3_PORT:?ANY_SYNC_NODE_3_PORT is required}
+        published: ${ANY_SYNC_NODE_3_PORT:?ANY_SYNC_NODE_3_PORT is required}
+        protocol: tcp
+        mode: host
+      - target: ${ANY_SYNC_NODE_3_QUIC_PORT:?ANY_SYNC_NODE_3_QUIC_PORT is required}
+        published: ${ANY_SYNC_NODE_3_QUIC_PORT:?ANY_SYNC_NODE_3_QUIC_PORT is required}
+        protocol: udp
+        mode: host
+    volumes:
+      - /mnt/data/any_config/etc/any-sync-node-3:/etc/any-sync-node:ro
+      - /mnt/data/any_config/etc/.aws:/root/.aws:ro
+      - /mnt/data/any_storage/any-sync-node-3:/storage
+      - /mnt/data/any_storage/anyStorage/any-sync-node-3:/anyStorage
+      - /mnt/data/any_storage/networkStore/any-sync-node-3:/networkStore
+    networks:
+      - net
+
+  any-sync-consensusnode:
+    <<: *anysync-daemon
+    image: "ghcr.io/anyproto/any-sync-consensusnode:${ANY_SYNC_CONSENSUSNODE_VERSION:?ANY_SYNC_CONSENSUSNODE_VERSION is required}"
+    hostname: any-sync-consensusnode
+    ports:
+      - target: ${ANY_SYNC_CONSENSUSNODE_PORT:?ANY_SYNC_CONSENSUSNODE_PORT is required}
+        published: ${ANY_SYNC_CONSENSUSNODE_PORT:?ANY_SYNC_CONSENSUSNODE_PORT is required}
+        protocol: tcp
+        mode: host
+      - target: ${ANY_SYNC_CONSENSUSNODE_QUIC_PORT:?ANY_SYNC_CONSENSUSNODE_QUIC_PORT is required}
+        published: ${ANY_SYNC_CONSENSUSNODE_QUIC_PORT:?ANY_SYNC_CONSENSUSNODE_QUIC_PORT is required}
+        protocol: udp
+        mode: host
+    volumes:
+      - /mnt/data/any_config/etc/any-sync-consensusnode:/etc/any-sync-consensusnode:ro
+      - /mnt/data/any_storage/networkStore/any-sync-consensusnode:/networkStore
+    networks:
+      - net
+
+  netcheck:
+    image: "ghcr.io/anyproto/any-sync-tools:${ANY_SYNC_TOOLS_VERSION:?ANY_SYNC_TOOLS_VERSION is required}"
+    hostname: netcheck
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          echo "$$(date): Running netcheck..."
+          any-sync-netcheck -c /conf/nodes.yml 2>&1 | tee /tmp/netcheck-last.log
+          echo "$$(date): Netcheck completed, waiting 5 seconds..."
+          sleep 5
+        done
+    stop_signal: SIGTERM
+    volumes:
+      - /mnt/data/any_storage/docker-generateconfig:/conf:ro
+    healthcheck:
+      test: grep -qE 'netcheck\s+success' /tmp/netcheck-last.log
+      interval: 5s
+      start_period: 5s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+
+  anytype-cli:
+    image: "ghcr.io/anyproto/anytype-cli:${ANYTYPE_CLI_VERSION:?ANYTYPE_CLI_VERSION is required}"
+    hostname: anytype-cli
+    restart: unless-stopped
+    # Swarm cannot run the upstream one-shot anytype-cli_bootstrap service:
+    # create the bot account once, wait for the JSON API (it only listens once
+    # an account is logged in), then exec the server.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        if [ ! -f /root/.anytype/.api-ready ]; then
+          echo "Creating bot account..."
+          anytype serve --listen-address 0.0.0.0:31012 &
+          SERVER_PID=$$!
+          sleep 2
+          anytype auth create "$$ANYTYPE_CLI_ACCOUNT_NAME" --network-config /etc/anytype/network.yml --listen-address 0.0.0.0:31012 || true
+          attempt=0
+          while ! nc -z 127.0.0.1 31012 && [ "$$attempt" -lt 30 ]; do
+            sleep 2
+            attempt=$$((attempt + 1))
+          done
+          nc -z 127.0.0.1 31012
+          kill "$$SERVER_PID" 2>/dev/null || true
+          wait "$$SERVER_PID" 2>/dev/null || true
+          touch /root/.anytype/.api-ready
+        fi
+        exec anytype serve --listen-address 0.0.0.0:31012
+    environment:
+      ANYTYPE_CLI_ACCOUNT_NAME: "${ANYTYPE_CLI_ACCOUNT_NAME:-anytype-bot}"
+      ANYTYPE_API_ALLOWED_HOSTS: "any-api.${DOMAIN}"
+    expose:
+      - "31012"
+    volumes:
+      - /mnt/data/any_config/etc/client.yml:/etc/anytype/network.yml:ro
+      - /mnt/data/any_storage/anytype-cli:/root/.anytype
+      - /mnt/data/any_storage/anytype-cli-config:/root/.config/anytype
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 31012 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    networks:
+      - net
+      - traefik-public
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.constraint-label=traefik-public
+        - traefik.http.routers.any-api-rtr.entrypoints=https
+        - traefik.http.routers.any-api-rtr.rule=Host(`any-api.${DOMAIN}`)
+        - traefik.http.routers.any-api-rtr.tls.certresolver=le
+        - traefik.http.routers.any-api-rtr.service=any-api-svc
+        - traefik.http.services.any-api-svc.loadbalancer.server.port=31012
+
+  anytype-web:
+    # Built locally on the Swarm host by `make build-anytype-web` from the
+    # pinned anytype-ts release plus the anytype-heart middleware binary.
+    image: anytype-web:local
+    hostname: anytype-web
+    restart: unless-stopped
+    environment:
+      ANYTYPE_GRPCWEB_ALLOWED_ORIGINS: "https://any.${DOMAIN}"
+    expose:
+      - "8080"
+    volumes:
+      - /mnt/data/any_config/etc/client.yml:/etc/anytype/client.yml:ro
+      - /mnt/data/any_storage/anytype-web:/root/.config/anytype
+      - /mnt/data/any_storage/anytype-web-state:/root/.anytype
+      - /mnt/data/any_storage/anytype-web-uploads:/tmp/anytype-web-uploads
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    networks:
+      - net
+      - traefik-public
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.constraint-label=traefik-public
+        - traefik.http.routers.any-web-rtr.entrypoints=https
+        - traefik.http.routers.any-web-rtr.rule=Host(`any.${DOMAIN}`)
+        - traefik.http.routers.any-web-rtr.tls.certresolver=le
+        - traefik.http.routers.any-web-rtr.service=any-web-svc
+        - traefik.http.services.any-web-svc.loadbalancer.server.port=8080

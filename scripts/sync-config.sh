@@ -19,7 +19,7 @@ fi
 
 TARGET="${1:-}"
 if [ -z "$TARGET" ]; then
-  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|searxng|weknora|affine|all>" >&2
+  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|searxng|weknora|affine|any|all>" >&2
   exit 2
 fi
 
@@ -182,6 +182,32 @@ sync_affine() {
   done
 }
 
+sync_any() {
+  echo "Setting up any-sync config and data directories on host..."
+  ensure_dir /mnt/data/any_config/etc
+  ensure_dir /mnt/data/any_config/docker-generateconfig/etc
+  ensure_dir /mnt/data/any_config/garage
+  for dir in mongo-1 redis garage docker-generateconfig anytype-cli anytype-cli-config \
+    anytype-web anytype-web-state anytype-web-uploads; do
+    ensure_dir "/mnt/data/any_storage/$dir"
+  done
+  for role in node-1 node-2 node-3 coordinator filenode consensusnode; do
+    ensure_dir "/mnt/data/any_storage/networkStore/any-sync-$role"
+  done
+  for node in 1 2 3; do
+    ensure_dir "/mnt/data/any_storage/any-sync-node-$node"
+    ensure_dir "/mnt/data/any_storage/anyStorage/any-sync-node-$node"
+  done
+  copy_file ./swarm/any/Dockerfile-any-sync-init /mnt/data/any_config/Dockerfile-any-sync-init
+  copy_file ./swarm/any/garage.toml /mnt/data/any_config/garage/garage.toml
+  for file in init.sh setListenIp.py; do
+    copy_file "./swarm/any/docker-generateconfig/$file" "/mnt/data/any_config/docker-generateconfig/$file"
+  done
+  for file in common.yml coordinator.yml filenode.yml node-1.yml node-2.yml node-3.yml consensusnode.yml aws-credentials; do
+    copy_file "./swarm/any/docker-generateconfig/etc/$file" "/mnt/data/any_config/docker-generateconfig/etc/$file"
+  done
+}
+
 case "$TARGET" in
   traefik) sync_traefik ;;
   crowdsec) sync_crowdsec ;;
@@ -194,6 +220,7 @@ case "$TARGET" in
   searxng) sync_searxng ;;
   weknora) sync_weknora ;;
   affine) sync_affine ;;
+  any) sync_any ;;
   all)
     sync_traefik
     sync_crowdsec
@@ -205,6 +232,7 @@ case "$TARGET" in
     sync_searxng
     sync_weknora
     sync_affine
+    sync_any
     ;;
   *)
     echo "Unknown sync target: $TARGET" >&2

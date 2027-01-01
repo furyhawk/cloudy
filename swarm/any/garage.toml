@@ -1,0 +1,22 @@
+# Garage configuration for the single-node any-sync deployment.
+# Docs: https://garagehq.deuxfleurs.fr/documentation/reference-manual/configuration/
+#
+# The RPC secret is passed via the GARAGE_RPC_SECRET environment variable
+# (see GARAGE_RPC_SECRET in swarm/env/common.env.example). Ports are
+# container-internal only and are not published to the host.
+
+metadata_dir = "/var/lib/garage/meta"
+data_dir     = "/var/lib/garage/data"
+db_engine    = "sqlite"
+
+replication_factor = 1
+
+rpc_bind_addr   = "[::]:3901"
+# Swarm VIP/IPVS is unavailable in unprivileged Proxmox LXCs, so peers must be
+# addressed through the tasks DNS name instead of the single-label service name.
+rpc_public_addr = "tasks.any_garage:3901"
+
+[s3_api]
+api_bind_addr = "[::]:3900"
+# must match 's3Store.region' in the any-sync-filenode config (S3_REGION)
+s3_region     = "us-east-1"

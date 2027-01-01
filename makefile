@@ -8,6 +8,8 @@ ENV_FILE ?= ./swarm/env/$(ENV).env
 COMMON_ENV_FILE ?= ./swarm/env/common.env
 ENV_FILE_NAME = $(notdir $(ENV_FILE))
 COMMON_ENV_NAME = $(notdir $(COMMON_ENV_FILE))
+# Anytype web client (built locally from this anytype-ts release tag)
+ANYTYPE_WEB_VERSION ?= v0.58.0
 # Optional Docker context for remote deploys (e.g. cloudy-dev)
 DOCKER_CONTEXT ?=
 DOCKER_CTX := $(if $(DOCKER_CONTEXT),--context $(DOCKER_CONTEXT),)
@@ -42,7 +44,7 @@ VOLUME ?=
 BACKUP_PATH ?=
 BACKUP_DIR ?= /root/backups
 PRUNE_ALL ?= 0
-ALL_STACKS ?= core crowdsec services authentik apps nextcloud docmost emqx forgejo homeassistant monitoring nodepad openwebui portainer searxng secondary wekan cinder weknora affine
+ALL_STACKS ?= core crowdsec services authentik apps nextcloud docmost emqx forgejo homeassistant monitoring nodepad openwebui portainer searxng secondary wekan cinder weknora affine any
 
 # Log window for `logs` / `logs-traefik`, override with `make logs SINCE=30m`
 SINCE ?= 10m
@@ -62,6 +64,7 @@ docker_run = $(if $(SWARM_HOST),ssh $(SWARM_HOST) 'docker $(1)',docker $(DOCKER_
 	setup-homeassistant deploy-homeassistant setup-grafana setup-prometheus deploy-monitoring \
 	build-nodepad deploy-nodepad setup-forgejo deploy-forgejo setup-searxng deploy-searxng \
 	setup-weknora deploy-weknora setup-affine deploy-affine \
+	setup-any deploy-any init-any build-anytype-web \
 	k8s-provision provision-lxc bootstrap pihole \
 	sync-stack sync-env deploy-stack update-stack deploy-all remove-stack \
 	stack-ls stack-services stack-ps service-ps status logs logs-follow \
@@ -200,6 +203,41 @@ deploy-affine: STACK := affine
 deploy-affine: setup-affine deploy-stack
 setup-affine:
 	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh affine
+
+deploy-any: STACK := any
+deploy-any: build-anytype-web setup-any deploy-stack
+setup-any:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh any
+
+build-anytype-web:
+	{ \
+	echo "Building the anytype-web image ($(ANYTYPE_WEB_VERSION))..." ;\
+	if [ -n "$(SWARM_HOST)" ]; then \
+		ssh $(SWARM_HOST) 'mkdir -p $(REMOTE_DIR)' ;\
+		COPYFILE_DISABLE=1 tar cf - ./swarm/any/web | ssh $(SWARM_HOST) 'tar xf - -C $(REMOTE_DIR)' ;\
+		ssh $(SWARM_HOST) 'cd $(REMOTE_DIR)/swarm/any/web && docker build --build-arg ANYTYPE_WEB_VERSION=$(ANYTYPE_WEB_VERSION) -t anytype-web:local .' ;\
+	else \
+		docker $(DOCKER_CTX) build --build-arg ANYTYPE_WEB_VERSION=$(ANYTYPE_WEB_VERSION) -t anytype-web:local ./swarm/any/web ;\
+	fi ;\
+	}
+
+# One-off any-sync network bootstrap: build the init image from the vendored
+# upstream templates and generate node keys plus /mnt/data/any_config/etc.
+# Idempotent: an existing network ID/node keys under /mnt/data/any_storage are
+# reused, only the configs are regenerated from the current env values.
+init-any: setup-any
+	@echo "Generating any-sync network configs..."
+	@if [ -n "$(SWARM_HOST)" ]; then \
+		ssh $(SWARM_HOST) 'cd $(REMOTE_DIR) && $(REMOTE_ENV) && grep -hE "^(ANY_SYNC_|MONGO_CONNECT=|REDIS_URL=|S3_|AWS_ACCESS_KEY_ID=|AWS_SECRET_ACCESS_KEY=|EXTERNAL_LISTEN_HOSTS=)" swarm/env/$(COMMON_ENV_NAME) swarm/env/$(ENV_FILE_NAME) > /mnt/data/any_config/.env && chmod 600 /mnt/data/any_config/.env && docker build --build-arg ANY_SYNC_TOOLS_VERSION="$${ANY_SYNC_TOOLS_VERSION:-v0.8.0}" -t any-sync-init:local -f /mnt/data/any_config/Dockerfile-any-sync-init /mnt/data/any_config && docker run --rm -v /mnt/data/any_config/.env:/code/.env:ro -v /mnt/data/any_config/docker-generateconfig:/code/docker-generateconfig:ro -v /mnt/data/any_config/etc:/code/etc -v /mnt/data/any_storage:/code/storage any-sync-init:local && chmod 700 /mnt/data/any_config/etc /mnt/data/any_storage/docker-generateconfig && chmod 600 /mnt/data/any_config/etc/client.yml /mnt/data/any_config/etc/.aws/credentials' ;\
+	else \
+		$(LOCAL_ENV) ;\
+		grep -hE "^(ANY_SYNC_|MONGO_CONNECT=|REDIS_URL=|S3_|AWS_ACCESS_KEY_ID=|AWS_SECRET_ACCESS_KEY=|EXTERNAL_LISTEN_HOSTS=)" $(COMMON_ENV_FILE) $(ENV_FILE) > /mnt/data/any_config/.env &&\
+		chmod 600 /mnt/data/any_config/.env &&\
+		docker $(DOCKER_CTX) build --build-arg ANY_SYNC_TOOLS_VERSION="$${ANY_SYNC_TOOLS_VERSION:-v0.8.0}" -t any-sync-init:local -f /mnt/data/any_config/Dockerfile-any-sync-init /mnt/data/any_config &&\
+		docker $(DOCKER_CTX) run --rm -v /mnt/data/any_config/.env:/code/.env:ro -v /mnt/data/any_config/docker-generateconfig:/code/docker-generateconfig:ro -v /mnt/data/any_config/etc:/code/etc -v /mnt/data/any_storage:/code/storage any-sync-init:local &&\
+		chmod 700 /mnt/data/any_config/etc /mnt/data/any_storage/docker-generateconfig &&\
+		chmod 600 /mnt/data/any_config/etc/client.yml /mnt/data/any_config/etc/.aws/credentials ;\
+	fi
 
 k8s-provision:
 	@echo "Provisioning Kubernetes VMs on Proxmox..."
