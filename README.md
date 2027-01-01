@@ -1,6 +1,12 @@
-![GitHub commit activity](https://img.shields.io/github/commit-activity/m/furyhawk/cloudy)
+[![CI](https://img.shields.io/github/actions/workflow/status/furyhawk/cloudy/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/furyhawk/cloudy/actions/workflows/ci.yml)
+[![Pages](https://img.shields.io/github/actions/workflow/status/furyhawk/cloudy/pages/pages-build-deployment?style=flat-square&label=Pages)](https://github.com/furyhawk/cloudy/actions/workflows/pages/pages-build-deployment)
+[![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-4f46e5?style=flat-square&logo=githubpages&logoColor=white)](https://furyhawk.github.io/cloudy/)
+[![Last commit](https://img.shields.io/github/last-commit/furyhawk/cloudy?style=flat-square)](https://github.com/furyhawk/cloudy/commits/main)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/furyhawk/cloudy?style=flat-square&label=commit%20activity)](https://github.com/furyhawk/cloudy/graphs/commit-activity)
 
 # cloudy — home server infrastructure
+
+[![Cloudy self-hosted architecture overview](docs/assets/architecture-hero.png)](https://furyhawk.github.io/cloudy/architecture.html)
 
 Personal home-server and lab infrastructure: Docker Swarm stacks for production on Proxmox LXCs, Ansible provisioning, and historical Kubernetes/Helm and local-Compose material archived for reference. [Traefik](https://traefik.io/) fronts the Swarm stacks with Let's Encrypt certificates, CrowdSec protection, and split-horizon DNS via Pi-hole. See the [hosted architecture docs](https://furyhawk.github.io/cloudy/) for a presentation-ready overview with an interactive service map, or [docs/architecture.md](docs/architecture.md) for the Mermaid source.
 
@@ -12,6 +18,12 @@ Personal home-server and lab infrastructure: Docker Swarm stacks for production 
 - [Note](https://note.furyhawk.lol/): Notepad Online.
 - [pastebin](https://bin.furyhawk.lol/): Pastebin.
 - [Home server](https://github.com/furyhawk/cloudy): Build for ARM64/x86 platform
+
+## Architecture
+
+[![Architecture at a glance](docs/assets/architecture-overview.png)](https://furyhawk.github.io/cloudy/architecture.html)
+
+The [hosted architecture docs](https://furyhawk.github.io/cloudy/) cover the layered blueprint, request path, interactive production service map, stack catalogue, infrastructure layout, design rules, and operations commands. The Mermaid source lives in [`docs/architecture.md`](docs/architecture.md).
 
 ## Requirements
 - Docker Engine with Swarm mode (`docker stack`) on the deployment hosts
