@@ -27,7 +27,7 @@
 - `webhook/`: Poetry-managed Flask app with pytest tests.
 - `src/`: Streamlit app and Python requirements.
 - `scripts/`: provisioning/config-sync scripts (`create-lxc-proxmox.sh`, `create-k8s-proxmox.sh`, `sync-config.sh`, `backup.sh`, `restore.sh`) and `scripts/check/` validation scripts.
-- `docs/`: architecture overview — `architecture.html` (presentation page with interactive service map) and `architecture.md` (Mermaid source).
+- `docs/`: architecture overview — `architecture.html` (presentation page, hosted at `https://furyhawk.github.io/cloudy/architecture.html`), `index.html` (docs landing page), and `architecture.md` (Mermaid source). GitHub Pages serves `/docs` from `main`.
 - `archive/`: historical Compose, Swarm, Ansible and cluster material; see `archive/README.md`.
 
 ## Build Commands

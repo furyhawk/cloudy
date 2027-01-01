@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Documentation hub for the cloudy self-hosted home server infrastructure: architecture, Swarm stacks, Proxmox/Ceph layout, and operations runbooks.">
+<title>Cloudy — Documentation</title>
+<style>
+:root {
+  --bg: #f8fafc;
+  --bg-elev: #ffffff;
+  --fg: #0f172a;
+  --muted: #475569;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --accent: #4f46e5;
+  --accent-2: #0891b2;
+  --accent-soft: #eef2ff;
+  --shadow: 0 1px 2px rgba(15, 23, 42, .05), 0 10px 30px rgba(15, 23, 42, .06);
+}
+:root[data-theme="dark"] {
+  --bg: #0b1120;
+  --bg-elev: #111827;
+  --fg: #e5e7eb;
+  --muted: #94a3b8;
+  --border: #1e293b;
+  --border-strong: #334155;
+  --accent: #818cf8;
+  --accent-2: #22d3ee;
+  --accent-soft: #1e1b4b;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 14px 34px rgba(0, 0, 0, .35);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: .86em;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: .08em .36em;
+}
+.wrap { width: min(1040px, calc(100% - 2.5rem)); margin-inline: auto; }
+.topbar {
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  position: sticky;
+  top: 0;
+  z-index: 50;
+}
+.topbar-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 60px; }
+.brand { display: inline-flex; align-items: center; gap: .5rem; text-decoration: none; color: var(--fg); font-weight: 800; letter-spacing: -.02em; }
+.brand::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+.top-actions { display: flex; align-items: center; gap: .55rem; }
+.top-actions a { text-decoration: none; color: var(--muted); font-size: .85rem; font-weight: 600; padding: .35rem .6rem; border-radius: 8px; }
+.top-actions a:hover { color: var(--fg); background: var(--accent-soft); }
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: .34rem .7rem;
+  font: inherit;
+  font-size: .8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.theme-toggle:hover { background: var(--accent-soft); }
+.hero {
+  padding: clamp(3.2rem, 8vw, 5rem) 0 2.8rem;
+  background:
+    radial-gradient(900px 420px at 12% -10%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 62%),
+    radial-gradient(760px 360px at 100% 0%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 58%);
+  border-bottom: 1px solid var(--border);
+}
+.eyebrow { margin: 0; text-transform: uppercase; letter-spacing: .15em; font-size: .74rem; font-weight: 800; color: var(--accent); }
+.hero h1 { margin: .6rem 0 .9rem; font-size: clamp(2.2rem, 5vw, 3.4rem); line-height: 1.05; letter-spacing: -.035em; }
+.hero h1 .grad { background: linear-gradient(100deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lede { margin: 0; max-width: 46rem; color: var(--muted); font-size: clamp(1rem, 1.7vw, 1.12rem); }
+.hero-actions { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: 1.6rem; }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .6rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elev);
+  color: var(--fg);
+  font-size: .88rem;
+  font-weight: 650;
+  text-decoration: none;
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+.btn:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: color-mix(in srgb, var(--accent) 86%, black); }
+.section { padding: clamp(2.2rem, 5vw, 3.2rem) 0; border-bottom: 1px solid var(--border); }
+.section-head { margin: 0 0 1.4rem; }
+.section-head .step { font-size: .72rem; font-weight: 800; letter-spacing: .14em; color: var(--accent); text-transform: uppercase; }
+.section-head h2 { margin: .3rem 0 .4rem; font-size: clamp(1.4rem, 2.6vw, 1.85rem); letter-spacing: -.025em; }
+.section-head p { margin: 0; color: var(--muted); font-size: .94rem; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-elev);
+  padding: 1.15rem 1.2rem;
+  box-shadow: var(--shadow);
+  text-decoration: none;
+  color: inherit;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); transform: translateY(-2px); }
+.card .tag { font-size: .66rem; font-weight: 800; letter-spacing: .11em; text-transform: uppercase; color: var(--accent-2); }
+.card h3 { margin: .2rem 0 .2rem; font-size: 1.02rem; color: var(--fg); }
+.card p { margin: 0; font-size: .85rem; color: var(--muted); line-height: 1.55; }
+.card .go { margin-top: .65rem; font-size: .82rem; font-weight: 650; color: var(--accent); }
+.card.primary { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: linear-gradient(180deg, var(--accent-soft), var(--bg-elev)); }
+.summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: .7rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.summary li { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elev); padding: .8rem .9rem; box-shadow: var(--shadow); }
+.summary strong { display: block; font-size: 1.35rem; line-height: 1.25; color: var(--accent); }
+.summary span { font-size: .78rem; color: var(--muted); }
+.footer { padding: 1.8rem 0 2.2rem; }
+.footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .7rem; }
+.footer p { margin: 0; font-size: .83rem; color: var(--muted); }
+.footer a { text-decoration: none; }
+@media (max-width: 620px) {
+  .wrap { width: calc(100% - 1.8rem); }
+  .top-actions a.hide-sm { display: none; }
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .001ms !important; }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="index.html">cloudy docs</a>
+    <div class="top-actions">
+      <a class="hide-sm" href="architecture.html">Architecture</a>
+      <a href="https://github.com/furyhawk/cloudy">GitHub ↗</a>
+      <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch color theme">
+        <span id="themeIcon" aria-hidden="true">☾</span>
+        <span id="themeLabel">Dark</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap">
+      <p class="eyebrow">Home server infrastructure</p>
+      <h1>Cloudy <span class="grad">documentation</span></h1>
+      <p class="lede">Architecture, deployment, and operations notes for the self-hosted lab: Docker Swarm on Proxmox LXCs, a Traefik edge, CrowdSec and Authentik security, split-horizon Pi-hole DNS, and Ceph-backed storage.</p>
+      <div class="hero-actions">
+        <a class="btn primary" href="architecture.html">Open architecture overview</a>
+        <a class="btn" href="https://github.com/furyhawk/cloudy">View source on GitHub ↗</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="step">Start here</span>
+        <h2>Documentation</h2>
+        <p>Pick the format that suits you: a visual architecture walkthrough or the source Markdown and runbooks in the repository.</p>
+      </div>
+      <div class="cards">
+        <a class="card primary" href="architecture.html">
+          <span class="tag">Presentation</span>
+          <h3>Architecture overview</h3>
+          <p>Layered blueprint, request path, interactive production service map, stack catalogue, infrastructure layout, design rules, and operations commands.</p>
+          <span class="go">Open architecture.html →</span>
+        </a>
+        <a class="card" href="https://github.com/furyhawk/cloudy/blob/main/docs/architecture.md">
+          <span class="tag">Source</span>
+          <h3>Architecture Markdown</h3>
+          <p>Editable Mermaid topology and key architectural notes, the source of truth for the presentation page.</p>
+          <span class="go">docs/architecture.md ↗</span>
+        </a>
+        <a class="card" href="https://github.com/furyhawk/cloudy/blob/main/.github/skills/cloudy-swarm/SKILL.md">
+          <span class="tag">Runbook</span>
+          <h3>Cloudy Swarm host</h3>
+          <p>Live host layout, Proxmox/Ceph details, Pi-hole probes, deploy and debugging commands for the production Swarm.</p>
+          <span class="go">cloudy-swarm/SKILL.md ↗</span>
+        </a>
+        <a class="card" href="https://github.com/furyhawk/cloudy/blob/main/README.md">
+          <span class="tag">Guide</span>
+          <h3>README</h3>
+          <p>Requirements, environment contract, deployment targets, validation checks, backup/restore, and security notes.</p>
+          <span class="go">README.md ↗</span>
+        </a>
+        <a class="card" href="https://github.com/furyhawk/cloudy/blob/main/swarm/traefik/services.yml">
+          <span class="tag">Routing</span>
+          <h3>Traefik LAN routes</h3>
+          <p>File-provider routes for hosts outside Swarm: Proxmox, Pi-hole, Home Assistant, Xiaozhi, and AI/RAG hosts.</p>
+          <span class="go">swarm/traefik/services.yml ↗</span>
+        </a>
+        <a class="card" href="https://github.com/furyhawk/cloudy/tree/main/swarm">
+          <span class="tag">Stacks</span>
+          <h3>Swarm stack files</h3>
+          <p>Production and optional stack definitions, environment examples, and Traefik dynamic configuration.</p>
+          <span class="go">swarm/ ↗</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="step">At a glance</span>
+        <h2>What runs here</h2>
+        <p>A quick orientation before diving into the architecture page.</p>
+      </div>
+      <ul class="summary">
+        <li><strong>20</strong><span>production stacks</span></li>
+        <li><strong>2</strong><span>Swarm nodes</span></li>
+        <li><strong>3</strong><span>Proxmox nodes</span></li>
+        <li><strong>60+</strong><span>routed hostnames</span></li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-inner">
+    <p><strong>cloudy</strong> — home server infrastructure docs.</p>
+    <p><a href="https://github.com/furyhawk/cloudy">github.com/furyhawk/cloudy</a></p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  const root = document.documentElement;
+  const toggle = document.getElementById('themeToggle');
+  const icon = document.getElementById('themeIcon');
+  const label = document.getElementById('themeLabel');
+
+  function applyTheme(theme, persist) {
+    root.dataset.theme = theme;
+    const dark = theme === 'dark';
+    icon.textContent = dark ? '☀' : '☾';
+    label.textContent = dark ? 'Light' : 'Dark';
+    toggle.setAttribute('aria-label', dark ? 'Switch to light theme' : 'Switch to dark theme');
+    if (persist) {
+      try { localStorage.setItem('cloudy-theme', theme); } catch (_) {}
+    }
+  }
+
+  let saved = null;
+  try { saved = localStorage.getItem('cloudy-theme'); } catch (_) {}
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  applyTheme(saved || (prefersDark ? 'dark' : 'light'), false);
+  toggle.addEventListener('click', function () {
+    applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark', true);
+  });
+})();
+</script>
+</body>
+</html>

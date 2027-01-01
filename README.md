@@ -2,7 +2,7 @@
 
 # cloudy — home server infrastructure
 
-Personal home-server and lab infrastructure: Docker Swarm stacks for production on Proxmox LXCs, Ansible provisioning, and historical Kubernetes/Helm and local-Compose material archived for reference. [Traefik](https://traefik.io/) fronts the Swarm stacks with Let's Encrypt certificates, CrowdSec protection, and split-horizon DNS via Pi-hole. See [docs/architecture.html](docs/architecture.html) for a presentation-ready architecture overview, or [docs/architecture.md](docs/architecture.md) for the Mermaid source.
+Personal home-server and lab infrastructure: Docker Swarm stacks for production on Proxmox LXCs, Ansible provisioning, and historical Kubernetes/Helm and local-Compose material archived for reference. [Traefik](https://traefik.io/) fronts the Swarm stacks with Let's Encrypt certificates, CrowdSec protection, and split-horizon DNS via Pi-hole. See the [hosted architecture docs](https://furyhawk.github.io/cloudy/) for a presentation-ready overview with an interactive service map, or [docs/architecture.md](docs/architecture.md) for the Mermaid source.
 
 - [AI](https://bot.furyhawk.lol/): Openwebui.
 - [Stock Analysis Assistant](https://fin.furyhawk.lol/): AI assistant using GROQ and llama3.

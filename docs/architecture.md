@@ -2,7 +2,7 @@
 
 Self-hosted architecture: Docker Swarm stacks on Proxmox LXCs, fronted by Traefik with Let's Encrypt certificates, CrowdSec protection, Authentik SSO, and split-horizon DNS via Pi-hole.
 
-> Prefer a visual version? Open [architecture.html](architecture.html) in a browser for a presentation-ready overview with an interactive service map.
+> Prefer a visual version? Open the [hosted architecture overview](https://furyhawk.github.io/cloudy/architecture.html) for a presentation-ready overview with an interactive service map.
 
 ```mermaid
 flowchart TB
