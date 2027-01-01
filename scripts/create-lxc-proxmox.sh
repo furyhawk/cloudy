@@ -77,7 +77,7 @@ SSH_PUBKEY="${SSH_PUBKEY:-}"
 FORCE="${FORCE:-0}"
 
 MODE=create
-ASSUME_YES=0
+ASSUME_YES="${ASSUME_YES:-0}"
 ARGS=("$@")
 
 SSH_OPTS=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
@@ -234,7 +234,7 @@ forward_env() {
   for var in VMID LXC_NAME LXC_IP IP_PREFIX CIDR GATEWAY BRIDGE VLAN_TAG \
     NAMESERVER SEARCHDOMAIN CORES MEMORY_MB SWAP_MB DISK_STORAGE DISK_SIZE \
     FEATURES DATA_PATH MEDIA_PATH TEMPLATE_STORAGE TEMPLATE TEMPLATE_SERIES LXC_TAG \
-    SSH_PUBKEY FORCE; do
+    SSH_PUBKEY FORCE ASSUME_YES; do
     if [[ -n "${!var:-}" ]]; then
       fwd+=("${var}=${!var}")
     fi
@@ -242,6 +242,29 @@ forward_env() {
   if ((${#fwd[@]})); then
     printf '%q ' "${fwd[@]}"
   fi
+}
+
+confirm_remote_action() {
+  if [[ "$ASSUME_YES" == "1" ]]; then
+    return 0
+  fi
+  local answer
+  case "$MODE" in
+    upgrade)
+      read -r -p "Upgrade CT ${VMID} (${LXC_NAME}) from Debian 12 to Debian 13? Services may restart. [y/N] " answer
+      ;;
+    destroy)
+      read -r -p "Destroy CT ${VMID} (${LXC_NAME})? This deletes its rootfs but not ${DATA_PATH:-/mnt/data}. [y/N] " answer
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+  case "$answer" in
+    [Yy] | [Yy][Ee][Ss]) ;;
+    *) die "aborted" ;;
+  esac
+  ASSUME_YES=1
 }
 
 dispatch_remote() {
@@ -454,7 +477,10 @@ upgrade_ct() {
   if [[ "$ASSUME_YES" != "1" ]]; then
     local answer
     read -r -p "Upgrade CT ${VMID} (${LXC_NAME}) from Debian 12 to Debian 13? Services may restart. [y/N] " answer
-    [[ "${answer,,}" =~ ^y(es)?$ ]] || die "aborted"
+    case "$answer" in
+      [Yy] | [Yy][Ee][Ss]) ;;
+      *) die "aborted" ;;
+    esac
   fi
 
   local was_running=0
@@ -484,7 +510,7 @@ upgrade_ct() {
           [ -f "$file" ] || continue
           sed -i "s/bookworm/trixie/g" "$file"
         done
-      '
+      ' </dev/null
       ;;
     *)
       die "${LXC_NAME}: unsupported Debian release '${codename}' (expected bookworm or trixie)"
@@ -493,22 +519,22 @@ upgrade_ct() {
 
   log "${LXC_NAME}: running apt update, upgrade --without-new-pkgs, full-upgrade, autoremove, and modernize-sources"
   pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
-    APT_LISTCHANGES_FRONTEND=none UCF_FORCE_CONFFOLD=1 apt update
+    APT_LISTCHANGES_FRONTEND=none UCF_FORCE_CONFFOLD=1 apt update </dev/null
   pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
     APT_LISTCHANGES_FRONTEND=none UCF_FORCE_CONFFOLD=1 apt -y \
     -o Dpkg::Options::=--force-confdef \
     -o Dpkg::Options::=--force-confold \
-    upgrade --without-new-pkgs
+    upgrade --without-new-pkgs </dev/null
   pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
     APT_LISTCHANGES_FRONTEND=none UCF_FORCE_CONFFOLD=1 apt -y \
     -o Dpkg::Options::=--force-confdef \
     -o Dpkg::Options::=--force-confold \
-    full-upgrade
-  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive apt -y autoremove --purge
-  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive apt modernize-sources --yes
+    full-upgrade </dev/null
+  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive apt -y autoremove --purge </dev/null
+  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive apt modernize-sources --yes </dev/null
 
   local new_version
-  new_version="$(pct exec "$VMID" -- cat /etc/debian_version 2>/dev/null | tr -d '\r\n' || true)"
+  new_version="$(pct exec "$VMID" -- cat /etc/debian_version 2>/dev/null </dev/null | tr -d '\r\n' || true)"
   [[ "$new_version" == 13.* ]] || die "${LXC_NAME}: upgrade did not reach Debian 13 (found '${new_version}')"
   log "${LXC_NAME}: now Debian ${new_version}"
 
@@ -529,7 +555,10 @@ destroy_ct() {
   if [[ "$ASSUME_YES" != "1" ]]; then
     local answer
     read -r -p "Destroy CT ${VMID} (${LXC_NAME})? This deletes its rootfs but not ${DATA_PATH:-/mnt/data}. [y/N] " answer
-    [[ "${answer,,}" =~ ^y(es)?$ ]] || die "aborted"
+    case "$answer" in
+      [Yy] | [Yy][Ee][Ss]) ;;
+      *) die "aborted" ;;
+    esac
   fi
   if [ "$(pct status "$VMID" 2>/dev/null)" = "status: running" ]; then
     pct stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
@@ -561,6 +590,7 @@ main() {
     if [[ "$MODE" == create ]]; then
       resolve_ssh_pubkey
     fi
+    confirm_remote_action
     dispatch_remote
     return 0
   fi
