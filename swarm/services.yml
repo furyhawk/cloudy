@@ -65,17 +65,17 @@ services:
     restart: always
     environment:
       - DOMAIN=${DOMAIN}
-      # - DOZZLE_REMOTE_HOST=tcp://<yourfirstdockernodehostnamehere>-doz_proxy:2375,tcp://<yourseconddockernodehostnamehere>-doz_proxy:2375,etc...
+      # Swarm mode discovers the Dozzle task on every node and meshes their logs
+      - DOZZLE_MODE=swarm
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /mnt/data/services_dozzle_data:/data
     networks:
+      - dozzle
       - traefik-public
     deploy:
       <<: *swarm-update
-      placement:
-        constraints:
-          - node.role == manager
+      mode: global
       labels:
         - traefik.enable=true
         - traefik.swarm.network=traefik-public
@@ -350,6 +350,9 @@ services:
 
 networks:
   net:
+    driver: overlay
+    attachable: true
+  dozzle:
     driver: overlay
     attachable: true
   traefik-public:
