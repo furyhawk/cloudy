@@ -42,7 +42,7 @@ VOLUME ?=
 BACKUP_PATH ?=
 BACKUP_DIR ?= /root/backups
 PRUNE_ALL ?= 0
-ALL_STACKS ?= core crowdsec services authentik apps nextcloud docmost emqx forgejo homeassistant monitoring nodepad openwebui portainer searxng secondary wekan cinder weknora
+ALL_STACKS ?= core crowdsec services authentik apps nextcloud docmost emqx forgejo homeassistant monitoring nodepad openwebui portainer searxng secondary wekan cinder weknora affine
 
 # Log window for `logs` / `logs-traefik`, override with `make logs SINCE=30m`
 SINCE ?= 10m
@@ -61,7 +61,7 @@ docker_run = $(if $(SWARM_HOST),ssh $(SWARM_HOST) 'docker $(1)',docker $(DOCKER_
 	remove-authentik setup-secondary deploy-secondary setup-mailserver deploy-mailserver \
 	setup-homeassistant deploy-homeassistant setup-grafana setup-prometheus deploy-monitoring \
 	build-nodepad deploy-nodepad setup-forgejo deploy-forgejo setup-searxng deploy-searxng \
-	setup-weknora deploy-weknora \
+	setup-weknora deploy-weknora setup-affine deploy-affine \
 	k8s-provision provision-lxc bootstrap pihole \
 	sync-stack sync-env deploy-stack update-stack deploy-all remove-stack \
 	stack-ls stack-services stack-ps service-ps status logs logs-follow \
@@ -195,6 +195,11 @@ deploy-weknora: setup-weknora deploy-stack
 	@$(call docker_run,service update --force weknora_frontend >/dev/null)
 setup-weknora:
 	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh weknora
+
+deploy-affine: STACK := affine
+deploy-affine: setup-affine deploy-stack
+setup-affine:
+	@SWARM_HOST="$(SWARM_HOST)" ./scripts/sync-config.sh affine
 
 k8s-provision:
 	@echo "Provisioning Kubernetes VMs on Proxmox..."

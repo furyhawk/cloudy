@@ -178,6 +178,7 @@
 - Be careful with `host-gateway`, mounted Docker sockets, and certificate storage paths.
 - Do not commit real secrets into swarm, cluster, Ansible or manifest files; examples must use `replace-me`/`change-me` placeholders only.
 - `swarm/traefik/services.yml` is only for LAN hosts outside Swarm; Swarm-hosted routes belong in stack labels.
+- Converting a Docker Compose file into a deployable stack: follow `.github/skills/compose-to-swarm/SKILL.md` and register the stack in the validation scripts, makefile, sync-config, and env examples.
 
 ## When Unsure
 - Validate the smallest affected surface first.

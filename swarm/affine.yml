@@ -1,0 +1,122 @@
+x-swarm-update: &swarm-update
+  update_config:
+    parallelism: 1
+    delay: 10s
+    order: stop-first
+    failure_action: rollback
+    monitor: 30s
+    max_failure_ratio: 0
+  rollback_config:
+    parallelism: 1
+    delay: 5s
+    order: stop-first
+
+networks:
+  net:
+    driver: overlay
+    attachable: true
+  traefik-public:
+    external: true
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    hostname: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: affine
+      POSTGRES_PASSWORD: "${AFFINE_DB_PASSWORD:?AFFINE_DB_PASSWORD is required}"
+      POSTGRES_DB: affine
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      - /mnt/data/affine_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U affine -d affine"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  redis:
+    image: redis:7-alpine
+    hostname: redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - "${AFFINE_REDIS_PASSWORD:?AFFINE_REDIS_PASSWORD is required}"
+    environment:
+      REDIS_PASSWORD: "${AFFINE_REDIS_PASSWORD:?AFFINE_REDIS_PASSWORD is required}"
+    volumes:
+      - /mnt/data/affine_redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - net
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+
+  affine:
+    image: "ghcr.io/toeverything/affine:${AFFINE_VERSION:?AFFINE_VERSION is required}"
+    hostname: affine
+    restart: unless-stopped
+    # Swarm ignores depends_on ordering, so run the upstream predeploy
+    # migration in-process before starting the server.
+    command:
+      - sh
+      - -c
+      - node ./scripts/self-host-predeploy.js && exec node ./dist/main.js
+    expose:
+      - "3010"
+    volumes:
+      - /mnt/data/affine_storage:/root/.affine/storage
+      - /mnt/data/affine_config:/root/.affine/config
+    environment:
+      TZ: "${TZ:-Asia/Singapore}"
+      REDIS_SERVER_HOST: tasks.affine_redis
+      REDIS_SERVER_PORT: "6379"
+      REDIS_SERVER_PASSWORD: "${AFFINE_REDIS_PASSWORD:?AFFINE_REDIS_PASSWORD is required}"
+      DATABASE_URL: "postgresql://affine:${AFFINE_DB_PASSWORD:?AFFINE_DB_PASSWORD is required}@tasks.affine_postgres:5432/affine"
+      DEPLOYMENT_TYPE: selfhosted
+      AFFINE_SERVER_EXTERNAL_URL: "https://affine.${DOMAIN}"
+      AFFINE_SERVER_HTTPS: "true"
+      AFFINE_INDEXER_ENABLED: "false"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3010/info').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+    networks:
+      - net
+      - traefik-public
+    deploy:
+      <<: *swarm-update
+      placement:
+        constraints:
+          - node.labels.data == true
+      labels:
+        - traefik.enable=true
+        - traefik.swarm.network=traefik-public
+        - traefik.constraint-label=traefik-public
+        - traefik.http.routers.affine-rtr.entrypoints=https
+        - traefik.http.routers.affine-rtr.rule=Host(`affine.${DOMAIN}`)
+        - traefik.http.routers.affine-rtr.tls.certresolver=le
+        - traefik.http.routers.affine-rtr.service=affine-svc
+        - traefik.http.services.affine-svc.loadbalancer.server.port=3010

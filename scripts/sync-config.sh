@@ -19,7 +19,7 @@ fi
 
 TARGET="${1:-}"
 if [ -z "$TARGET" ]; then
-  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|searxng|weknora|all>" >&2
+  echo "Usage: $0 [--dry-run] <traefik|crowdsec|glance|grafana|prometheus|homeassistant|mailserver|forgejo|searxng|weknora|affine|all>" >&2
   exit 2
 fi
 
@@ -175,6 +175,13 @@ sync_weknora() {
   done
 }
 
+sync_affine() {
+  echo "Setting up affine data directories on host..."
+  for dir in affine_postgres affine_redis affine_storage affine_config; do
+    ensure_dir "/mnt/data/$dir"
+  done
+}
+
 case "$TARGET" in
   traefik) sync_traefik ;;
   crowdsec) sync_crowdsec ;;
@@ -186,6 +193,7 @@ case "$TARGET" in
   forgejo) sync_forgejo ;;
   searxng) sync_searxng ;;
   weknora) sync_weknora ;;
+  affine) sync_affine ;;
   all)
     sync_traefik
     sync_crowdsec
@@ -196,6 +204,7 @@ case "$TARGET" in
     sync_forgejo
     sync_searxng
     sync_weknora
+    sync_affine
     ;;
   *)
     echo "Unknown sync target: $TARGET" >&2

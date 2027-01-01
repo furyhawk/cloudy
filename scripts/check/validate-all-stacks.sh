@@ -6,7 +6,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 active_stacks=(
   core crowdsec services authentik apps nextcloud docmost emqx forgejo
   homeassistant nodepad openwebui portainer searxng secondary wekan cinder
-  weknora
+  weknora affine
 )
 active_files=()
 for stack in "${active_stacks[@]}"; do
@@ -29,7 +29,7 @@ files = [
     'swarm/homeassistant.yml', 'swarm/nodepad.yml', 'swarm/openwebui.yml',
     'swarm/portainer.yml', 'swarm/searxng.yml', 'swarm/secondary.yml',
     'swarm/wekan.yml', 'swarm/cinder.yml', 'swarm/weknora.yml',
-    'swarm/prometheus-grafana.yml',
+    'swarm/affine.yml', 'swarm/prometheus-grafana.yml',
 ]
 failed = False
 for name in files:
