@@ -51,6 +51,15 @@ Provisioning LXCs for the migration uses the same SSH target:
 PVE_HOST=root@dc10.lan ./scripts/create-lxc-proxmox.sh --dev
 ```
 
+New LXCs default to the Debian 13 template (`TEMPLATE_SERIES=debian-13-standard`). Existing Debian 12 (`bookworm`) LXCs can be upgraded in place:
+
+```bash
+PVE_HOST=root@192.168.50.210 ./scripts/create-lxc-proxmox.sh --upgrade --prod-manager
+PVE_HOST=root@192.168.50.210 ./scripts/create-lxc-proxmox.sh --upgrade --prod-worker
+```
+
+The upgrade mode rewrites apt sources (including the Docker repository) from `bookworm` to `trixie`, then runs noninteractive `apt update`, `apt -y upgrade --without-new-pkgs`, `apt -y full-upgrade`, `apt -y autoremove --purge`, and `apt modernize-sources --yes`; it preserves existing conffiles and leaves stopped containers stopped again. Restart services or reboot the CT after upgrading; take backups/snapshots first for production nodes.
+
 The script defaults to `DISK_STORAGE=ceph_pool`; `/mnt/data` expects a mounted CephFS under `/mnt/pve/...` (register CephFS as a Proxmox storage first, or override `DATA_PATH`).
 
 ## Pi-hole DNS host

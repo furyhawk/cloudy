@@ -39,6 +39,7 @@
 - Swarm app deploy: `make deploy-apps`
 - Swarm services deploy: `make deploy-services`
 - Proxmox LXC provision (dev): `PVE_HOST=root@dc10.lan ./scripts/create-lxc-proxmox.sh --dev`
+- Proxmox LXC upgrade (Debian 12→13, in place): `PVE_HOST=root@<pve> ./scripts/create-lxc-proxmox.sh --upgrade <profile>`
 - Proxmox LXC bootstrap: `make bootstrap ENV=dev`
 - Proxmox Pi-hole DNS config: `make pihole ENV=dev`
 - Proxmox stack deploy: `make deploy-stack ENV=dev STACK=<stack> SWARM_HOST=root@192.168.50.241` (or `DOCKER_CONTEXT=cloudy-dev` when a local Docker CLI is available)

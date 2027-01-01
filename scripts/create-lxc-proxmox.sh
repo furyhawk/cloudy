@@ -12,8 +12,14 @@
 # Run directly on the Proxmox host:
 #   ./create-lxc-proxmox.sh --dev
 #
+# Upgrade an existing Debian 12 (bookworm) container to Debian 13 (trixie) in
+# place; switches apt sources to trixie, runs the two-stage apt upgrade,
+# autoremoves obsolete packages, and modernizes the sources format:
+#   PVE_HOST=root@proxmox00 ./scripts/create-lxc-proxmox.sh --upgrade --dev
+#
 # The script is idempotent: existing containers are left untouched and only
-# started when stopped. Use --destroy to remove one.
+# started when stopped. Use --upgrade to upgrade the OS in place, or --destroy
+# to remove one.
 #
 # Requirements:
 #   - Proxmox VE 8.x (pct, pvesm, pveam)
@@ -64,7 +70,7 @@ DATA_PATH="${DATA_PATH:-}"                   # CephFS host path (e.g. /mnt/pve/c
 MEDIA_PATH="${MEDIA_PATH:-}"                 # host path for /var/media (prod profiles default to /mnt/pve/media)
 TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
 TEMPLATE="${TEMPLATE:-}"
-TEMPLATE_SERIES="${TEMPLATE_SERIES:-debian-12-standard}"
+TEMPLATE_SERIES="${TEMPLATE_SERIES:-debian-13-standard}"
 LXC_TAG="${LXC_TAG:-cloudy}"
 SSH_KEY="${SSH_KEY:-${HOME}/.ssh/id_rsa.pub}"
 SSH_PUBKEY="${SSH_PUBKEY:-}"
@@ -90,10 +96,17 @@ Profiles:
   --pihole          Pi-hole DNS LXC (no Docker)          (VMID 240, .240)
   --prod-manager    Production Swarm manager + edge      (VMID 250, .250)
   --prod-worker     Production Swarm worker              (VMID 251, .251)
+
+Modes:
+  --upgrade         Upgrade the selected profile's Debian 12 (bookworm)
+                    container to Debian 13 (trixie) in place: rewrite apt
+                    sources to trixie, run apt update, upgrade
+                    --without-new-pkgs, full-upgrade, autoremove --purge, and
+                    modernize-sources
   --destroy         Stop and remove the container (keeps DATA_PATH)
 
 Options:
-  -y, --yes         Skip the confirmation prompt used by --destroy
+  -y, --yes         Skip the confirmation prompts used by --destroy/--upgrade
   -h, --help        Show this help
 
 Environment (all optional; profile defaults are applied when unset):
@@ -111,9 +124,9 @@ Environment (all optional; profile defaults are applied when unset):
                                must be on a mounted CephFS (storage ID from pvesm status)
   MEDIA_PATH=/mnt/pve/media    Host dir or CIFS/NFS mount exported at /var/media
                                (enable external media volumes; unset for dev)
-  TEMPLATE=local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
+  TEMPLATE=local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst
                                Existing LXC template (otherwise auto-downloaded)
-  TEMPLATE_STORAGE=local TEMPLATE_SERIES=debian-12-standard
+  TEMPLATE_STORAGE=local TEMPLATE_SERIES=debian-13-standard
   SSH_KEY=~/.ssh/id_rsa.pub SSH_PUBKEY=...
   FORCE=0                      Allow an IP that already answers pings
 EOF
@@ -171,6 +184,7 @@ parse_args() {
       --pihole) PROFILE=pihole ;;
       --prod-manager) PROFILE=prod-manager ;;
       --prod-worker) PROFILE=prod-worker ;;
+      --upgrade) MODE=upgrade ;;
       --destroy) MODE=destroy ;;
       -y | --yes) ASSUME_YES=1 ;;
       -h | --help)
@@ -434,6 +448,78 @@ create_ct() {
   print_next_steps
 }
 
+upgrade_ct() {
+  check_proxmox
+  ct_exists || die "CT ${VMID} (${LXC_NAME}) does not exist - create it first"
+  if [[ "$ASSUME_YES" != "1" ]]; then
+    local answer
+    read -r -p "Upgrade CT ${VMID} (${LXC_NAME}) from Debian 12 to Debian 13? Services may restart. [y/N] " answer
+    [[ "${answer,,}" =~ ^y(es)?$ ]] || die "aborted"
+  fi
+
+  local was_running=0
+  if [ "$(pct status "$VMID" 2>/dev/null)" = "status: running" ]; then
+    was_running=1
+  else
+    log "${LXC_NAME}: starting stopped CT ${VMID} for upgrade"
+    start_ct
+  fi
+
+  local version_id codename os_release
+  os_release="$(pct exec "$VMID" -- sh -c '. /etc/os-release && printf "%s %s" "${VERSION_ID:-unknown}" "${VERSION_CODENAME:-unknown}"' 2>/dev/null || true)"
+  read -r version_id codename <<<"${os_release:-unknown unknown}" || true
+  version_id="${version_id:-unknown}"
+  codename="${codename:-unknown}"
+  log "${LXC_NAME}: current Debian ${version_id} (${codename})"
+
+  case "$codename" in
+    trixie)
+      log "${LXC_NAME}: already Debian 13 (trixie); refreshing packages"
+      ;;
+    bookworm)
+      log "${LXC_NAME}: switching apt sources from bookworm to trixie"
+      pct exec "$VMID" -- sh -c '
+        set -eu
+        for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+          [ -f "$file" ] || continue
+          sed -i "s/bookworm/trixie/g" "$file"
+        done
+      '
+      ;;
+    *)
+      die "${LXC_NAME}: unsupported Debian release '${codename}' (expected bookworm or trixie)"
+      ;;
+  esac
+
+  log "${LXC_NAME}: running apt update, upgrade --without-new-pkgs, full-upgrade, autoremove, and modernize-sources"
+  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+    APT_LISTCHANGES_FRONTEND=none UCF_FORCE_CONFFOLD=1 apt update
+  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+    APT_LISTCHANGES_FRONTEND=none UCF_FORCE_CONFFOLD=1 apt -y \
+    -o Dpkg::Options::=--force-confdef \
+    -o Dpkg::Options::=--force-confold \
+    upgrade --without-new-pkgs
+  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a \
+    APT_LISTCHANGES_FRONTEND=none UCF_FORCE_CONFFOLD=1 apt -y \
+    -o Dpkg::Options::=--force-confdef \
+    -o Dpkg::Options::=--force-confold \
+    full-upgrade
+  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive apt -y autoremove --purge
+  pct exec "$VMID" -- env DEBIAN_FRONTEND=noninteractive apt modernize-sources --yes
+
+  local new_version
+  new_version="$(pct exec "$VMID" -- cat /etc/debian_version 2>/dev/null | tr -d '\r\n' || true)"
+  [[ "$new_version" == 13.* ]] || die "${LXC_NAME}: upgrade did not reach Debian 13 (found '${new_version}')"
+  log "${LXC_NAME}: now Debian ${new_version}"
+
+  if [[ "$was_running" != "1" ]]; then
+    log "${LXC_NAME}: stopping CT ${VMID} again (was stopped before upgrade)"
+    pct stop "$VMID" --timeout 30 >/dev/null 2>&1 || true
+  else
+    warn "${LXC_NAME}: restart services or reboot the CT to finish the Debian 13 upgrade"
+  fi
+}
+
 destroy_ct() {
   check_proxmox
   if ! ct_exists; then
@@ -481,6 +567,11 @@ main() {
 
   if [[ "$MODE" == destroy ]]; then
     destroy_ct
+    return 0
+  fi
+
+  if [[ "$MODE" == upgrade ]]; then
+    upgrade_ct
     return 0
   fi
 
