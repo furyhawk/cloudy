@@ -389,5 +389,8 @@ services:
         - traefik.http.routers.any-web-rtr.entrypoints=https
         - traefik.http.routers.any-web-rtr.rule=Host(`any.${DOMAIN}`)
         - traefik.http.routers.any-web-rtr.tls.certresolver=le
+        # Single shared vault behind one helper: only Authentik users may open
+        # the client or download client.yml (there is no any-sync user registry).
+        - traefik.http.routers.any-web-rtr.middlewares=authentik-fwd@file
         - traefik.http.routers.any-web-rtr.service=any-web-svc
         - traefik.http.services.any-web-svc.loadbalancer.server.port=8080

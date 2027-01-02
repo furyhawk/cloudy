@@ -101,9 +101,35 @@ regenerates the configs from the current env values.
   `s3-migrate`) are not part of the Swarm stack: this deployment starts on
   Garage.
 
+## Access control
+
+any-sync has **no admin panel, user directory or registration allowlist**:
+anybody who can reach the nodes and has `client.yml` can create their own
+account and spaces, and on an Anytype network there is no membership service.
+Membership is per space inside the app (the space owner/admin invites members
+and approves join requests, see the ACL roles in any-sync). What this stack
+does to control access:
+
+- `https://any.<domain>` (web client **and** `/client.yml`) is gated by
+  `authentik-fwd@file`, so only users allowed by Authentik can open the client
+  or download the network config. This matters because the container runs a
+  single shared `anytypeHelper` vault for every browser session — do not expose
+  the host without the middleware.
+- `https://any-api.<domain>` is protected by anytype-cli API keys only (no
+  registration path); add `admin-auth@swarm` or an IP allowlist there if you
+  want it off the internet.
+- The p2p ports are published on the data node only and are not DNAT'd on
+  OPNsense, so clients outside the LAN cannot join even with the config file.
+- Coordinator `ANY_SYNC_COORDINATOR_DEFAULT_LIMITS_*` and
+  `ANY_SYNC_FILENODE_DEFAULT_LIMIT` cap per-space members, shared spaces and
+  per-account storage; lower them to bound what a new account can do.
+
 ## Provenance
 
 `Dockerfile-any-sync-init`, `docker-generateconfig/` and `garage.toml` come
 from anyproto/any-sync-dockercompose (MIT, see
 `LICENSE.any-sync-dockercompose.md`); `garage.toml` only changes
-`rpc_public_addr` to the Swarm tasks DNS name.
+`rpc_public_addr` to the Swarm tasks DNS name, and the `%AWS_*%` credentials
+template is kept as `aws-credentials.example` (placeholder only) so the
+secret-path scan does not flag it, with `init.sh` writing it to
+`.aws/credentials` at bootstrap.

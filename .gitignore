@@ -201,7 +201,7 @@ acme.json
 secrets/
 *.keyring
 *credentials*
-!swarm/any/docker-generateconfig/etc/aws-credentials
+!swarm/any/docker-generateconfig/etc/aws-credentials.example
 *.bak
 .env_encoded
 swarm/nextcloud/db.env

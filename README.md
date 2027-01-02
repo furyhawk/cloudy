@@ -110,7 +110,7 @@ Active production stacks (`make deploy-all ENV=prod SWARM_HOST=root@192.168.50.2
 | `cinder` | `swarm/cinder.yml` | Cinder app (`cinder.<domain>`) |
 | `weknora` | `swarm/weknora.yml` | WeKnora knowledge base + Docreader + Postgres/ParadeDB + Redis (`kb.<domain>`) |
 | `affine` | `swarm/affine.yml` | AFFiNE workspace + pgvector/Postgres + Redis (`affine.<domain>`) |
-| `any` | `swarm/any.yml` | Self-hosted any-sync network for Anytype: 3 sync nodes, coordinator, filenode, consensusnode, netcheck, MongoDB, Redis, Garage, Anytype web client (`any.<domain>`), Anytype CLI API (`any-api.<domain>`). Run `make init-any` once before the first deploy ([swarm/any/README.md](swarm/any/README.md)) |
+| `any` | `swarm/any.yml` | Self-hosted any-sync network for Anytype: 3 sync nodes, coordinator, filenode, consensusnode, netcheck, MongoDB, Redis, Garage, Anytype web client (`any.<domain>`, Authentik-gated), Anytype CLI API (`any-api.<domain>`). Run `make init-any` once before the first deploy ([swarm/any/README.md](swarm/any/README.md)) |
 
 Additional optional stack files live in `swarm/` (for example `adguardhome`, `esphome`, `ghost`, `gitea`, `librechat`, `mailserver`, `outline`, `seafile`, `semaphore`, `thelounge`). Deploy any of them with `make deploy-<stack> ENV=<env> SWARM_HOST=root@<manager>` or `make deploy-stack STACK=<stack>`. To convert a new Docker Compose file into a deployable Swarm stack, follow [`.github/skills/compose-to-swarm/SKILL.md`](.github/skills/compose-to-swarm/SKILL.md). Retired stacks (standalone `grafana`/`prometheus`, `swarmpit`, `swarmprom`, `registry`), the old local-Compose path and migration artifacts are indexed in [`archive/README.md`](archive/README.md).
 

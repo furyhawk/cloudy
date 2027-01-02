@@ -203,7 +203,7 @@ sync_any() {
   for file in init.sh setListenIp.py; do
     copy_file "./swarm/any/docker-generateconfig/$file" "/mnt/data/any_config/docker-generateconfig/$file"
   done
-  for file in common.yml coordinator.yml filenode.yml node-1.yml node-2.yml node-3.yml consensusnode.yml aws-credentials; do
+  for file in common.yml coordinator.yml filenode.yml node-1.yml node-2.yml node-3.yml consensusnode.yml aws-credentials.example; do
     copy_file "./swarm/any/docker-generateconfig/etc/$file" "/mnt/data/any_config/docker-generateconfig/etc/$file"
   done
 }

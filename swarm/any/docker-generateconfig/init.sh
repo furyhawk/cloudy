@@ -105,7 +105,7 @@ echo "INFO: Copy network file to coordinator directory"
 cp "storage/docker-generateconfig/nodesProcessed.yml" "${DEST_PATH}/any-sync-coordinator/network.yml"
 
 echo "INFO: Copy S3 credentials config"
-cp "docker-generateconfig/etc/aws-credentials" "${DEST_PATH}/.aws/credentials"
+cp "docker-generateconfig/etc/aws-credentials.example" "${DEST_PATH}/.aws/credentials"
 
 echo "INFO: Replace variables from .env file"
 for PLACEHOLDER in $(perl -ne 'print "$1\n" if /^([A-z0-9_-]+)=/' .env); do
